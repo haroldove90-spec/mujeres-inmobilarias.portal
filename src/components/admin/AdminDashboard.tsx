@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   Building2,
@@ -70,6 +70,7 @@ interface AdminDashboardProps {
   onBackToPortal: () => void;
   onLogout: () => void;
   onUpdateProfile: (updates: AdminProfileUpdates) => Promise<void>;
+  onChangePassword: (currentPassword: string, newPassword: string) => Promise<void>;
   onSaveProperty: (property: PropertyListing) => Promise<void>;
   onDeleteProperty: (id: string) => Promise<void>;
   onSaveTraspaso: (traspaso: TraspasoListing) => Promise<void>;
@@ -118,6 +119,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   onBackToPortal,
   onLogout,
   onUpdateProfile,
+  onChangePassword,
   onSaveProperty,
   onDeleteProperty,
   onSaveTraspaso,
@@ -133,6 +135,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [view, setView] = useState<AdminView>('overview');
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [agendaPrefill, setAgendaPrefill] = useState<Partial<VisitAppointment> | null>(null);
+  const [dashboardError, setDashboardError] = useState('');
 
   // Properties table controls
   const [propQuery, setPropQuery] = useState('');
@@ -158,6 +161,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [leadStatusFilter, setLeadStatusFilter] = useState<'Todos' | LeadStatus>('Todos');
   const [leadQuery, setLeadQuery] = useState('');
   const [selectedLeadId, setSelectedLeadId] = useState<string | null>(leads[0]?.id ?? null);
+  const [notesDraft, setNotesDraft] = useState('');
+  const [notesDirty, setNotesDirty] = useState(false);
+  const [notesSaving, setNotesSaving] = useState(false);
+  const [notesSavedNotice, setNotesSavedNotice] = useState(false);
 
   // Advisors form state
   const [advFormOpen, setAdvFormOpen] = useState(false);
@@ -228,6 +235,33 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     [leads, selectedLeadId, filteredLeads]
   );
 
+  useEffect(() => {
+    setNotesDraft(activeLead?.internalNotes ?? '');
+    setNotesDirty(false);
+    setNotesSavedNotice(false);
+  }, [activeLead?.id]);
+
+  const handleSaveLeadNotes = async () => {
+    if (!activeLead || notesSaving) return;
+    setDashboardError('');
+    setNotesSaving(true);
+    try {
+      await onUpdateLead({
+        ...activeLead,
+        internalNotes: notesDraft,
+      });
+      setNotesDirty(false);
+      setNotesSavedNotice(true);
+      window.setTimeout(() => setNotesSavedNotice(false), 2500);
+    } catch (err) {
+      setDashboardError(
+        err instanceof Error ? err.message : 'No se pudieron guardar las notas internas.'
+      );
+    } finally {
+      setNotesSaving(false);
+    }
+  };
+
   const navItems: { id: AdminView; label: string; icon: React.ReactNode; adminOnly?: boolean }[] =
     [
       { id: 'overview', label: 'Resumen', icon: <LayoutDashboard className="w-4 h-4" /> },
@@ -251,11 +285,20 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const handleInlinePriceSave = async (prop: PropertyListing) => {
     const val = Number(editingPriceValue);
     if (!isNaN(val) && val > 0) {
-      await onSaveProperty({
-        ...prop,
-        priceMxn: val,
-        updatedAt: new Date().toISOString(),
-      });
+      setDashboardError('');
+      try {
+        await onSaveProperty({
+          ...prop,
+          priceMxn: val,
+          updatedAt: new Date().toISOString(),
+        });
+        setEditingPriceId(null);
+      } catch (err) {
+        setDashboardError(
+          err instanceof Error ? err.message : 'No se pudo actualizar el precio del inmueble.'
+        );
+      }
+      return;
     }
     setEditingPriceId(null);
   };
@@ -263,11 +306,20 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const handleInlineTraspPriceSave = async (trasp: TraspasoListing) => {
     const val = Number(editingTraspPriceValue);
     if (!isNaN(val) && val > 0) {
-      await onSaveTraspaso({
-        ...trasp,
-        priceMxn: val,
-        updatedAt: new Date().toISOString(),
-      });
+      setDashboardError('');
+      try {
+        await onSaveTraspaso({
+          ...trasp,
+          priceMxn: val,
+          updatedAt: new Date().toISOString(),
+        });
+        setEditingTraspPriceId(null);
+      } catch (err) {
+        setDashboardError(
+          err instanceof Error ? err.message : 'No se pudo actualizar el monto del traspaso.'
+        );
+      }
+      return;
     }
     setEditingTraspPriceId(null);
   };
@@ -556,6 +608,19 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         </header>
 
         <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-[1320px] w-full mx-auto space-y-8">
+          {dashboardError && (
+            <div className="p-3.5 bg-[#FEF2F2] border border-[#FECACA] text-xs text-[#B91C1C] flex items-center justify-between gap-3">
+              <span>{dashboardError}</span>
+              <button
+                type="button"
+                onClick={() => setDashboardError('')}
+                aria-label="Cerrar error"
+                className="text-[#B91C1C] hover:opacity-75 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          )}
           {/* VIEW 1: OVERVIEW */}
           {view === 'overview' && (
             <>
@@ -749,6 +814,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             <AdminAgenda
               appointments={appointments}
               properties={properties}
+              traspasos={traspasos}
               advisors={advisors}
               prefillDraft={agendaPrefill}
               onClearPrefill={() => setAgendaPrefill(null)}
@@ -849,13 +915,22 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           <select
                             aria-label={`Cambiar estatus de ${prop.title}`}
                             value={prop.status}
-                            onChange={(e) =>
-                              onSaveProperty({
-                                ...prop,
-                                status: e.target.value as PropertyStatus,
-                                updatedAt: new Date().toISOString(),
-                              })
-                            }
+                            onChange={async (e) => {
+                              setDashboardError('');
+                              try {
+                                await onSaveProperty({
+                                  ...prop,
+                                  status: e.target.value as PropertyStatus,
+                                  updatedAt: new Date().toISOString(),
+                                });
+                              } catch (err) {
+                                setDashboardError(
+                                  err instanceof Error
+                                    ? err.message
+                                    : 'No se pudo actualizar el estatus del inmueble.'
+                                );
+                              }
+                            }}
                             className={`px-2 py-1 text-xs border bg-white focus:outline-none focus:border-[#892B84] ${
                               prop.status === 'Disponible'
                                 ? 'text-[#16A34A] border-[#E6E2E8]'
@@ -920,13 +995,22 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         <td className="py-3 px-4 text-center">
                           <button
                             type="button"
-                            onClick={() =>
-                              onSaveProperty({
-                                ...prop,
-                                featured: !prop.featured,
-                                updatedAt: new Date().toISOString(),
-                              })
-                            }
+                            onClick={async () => {
+                              setDashboardError('');
+                              try {
+                                await onSaveProperty({
+                                  ...prop,
+                                  featured: !prop.featured,
+                                  updatedAt: new Date().toISOString(),
+                                });
+                              } catch (err) {
+                                setDashboardError(
+                                  err instanceof Error
+                                    ? err.message
+                                    : 'No se pudo actualizar el inmueble.'
+                                );
+                              }
+                            }}
                             aria-label={
                               prop.featured ? 'Quitar de destacadas' : 'Marcar como destacada'
                             }
@@ -945,8 +1029,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               <button
                                 type="button"
                                 onClick={async () => {
-                                  await onDeleteProperty(prop.id);
-                                  setConfirmDeletePropId(null);
+                                  setDashboardError('');
+                                  try {
+                                    await onDeleteProperty(prop.id);
+                                    setConfirmDeletePropId(null);
+                                  } catch (err) {
+                                    setDashboardError(
+                                      err instanceof Error
+                                        ? err.message
+                                        : 'No se pudo eliminar el inmueble.'
+                                    );
+                                  }
                                 }}
                                 className="px-2 py-1 bg-[#DC2626] text-white text-[11px] font-semibold cursor-pointer"
                               >
@@ -1126,13 +1219,22 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           <select
                             aria-label={`Cambiar estatus de ${trasp.title}`}
                             value={trasp.status}
-                            onChange={(e) =>
-                              onSaveTraspaso({
-                                ...trasp,
-                                status: e.target.value as TraspasoStatus,
-                                updatedAt: new Date().toISOString(),
-                              })
-                            }
+                            onChange={async (e) => {
+                              setDashboardError('');
+                              try {
+                                await onSaveTraspaso({
+                                  ...trasp,
+                                  status: e.target.value as TraspasoStatus,
+                                  updatedAt: new Date().toISOString(),
+                                });
+                              } catch (err) {
+                                setDashboardError(
+                                  err instanceof Error
+                                    ? err.message
+                                    : 'No se pudo actualizar el estatus del traspaso.'
+                                );
+                              }
+                            }}
                             className={`px-2 py-1 text-xs border bg-white focus:outline-none focus:border-[#892B84] ${
                               trasp.status === 'Disponible'
                                 ? 'text-[#16A34A] border-[#E6E2E8]'
@@ -1200,13 +1302,22 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         <td className="py-3 px-4 text-center">
                           <button
                             type="button"
-                            onClick={() =>
-                              onSaveTraspaso({
-                                ...trasp,
-                                featured: !trasp.featured,
-                                updatedAt: new Date().toISOString(),
-                              })
-                            }
+                            onClick={async () => {
+                              setDashboardError('');
+                              try {
+                                await onSaveTraspaso({
+                                  ...trasp,
+                                  featured: !trasp.featured,
+                                  updatedAt: new Date().toISOString(),
+                                });
+                              } catch (err) {
+                                setDashboardError(
+                                  err instanceof Error
+                                    ? err.message
+                                    : 'No se pudo actualizar el traspaso.'
+                                );
+                              }
+                            }}
                             aria-label={
                               trasp.featured ? 'Quitar de destacados' : 'Marcar como destacado'
                             }
@@ -1225,8 +1336,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               <button
                                 type="button"
                                 onClick={async () => {
-                                  await onDeleteTraspaso(trasp.id);
-                                  setConfirmDeleteTraspId(null);
+                                  setDashboardError('');
+                                  try {
+                                    await onDeleteTraspaso(trasp.id);
+                                    setConfirmDeleteTraspId(null);
+                                  } catch (err) {
+                                    setDashboardError(
+                                      err instanceof Error
+                                        ? err.message
+                                        : 'No se pudo eliminar el traspaso.'
+                                    );
+                                  }
                                 }}
                                 className="px-2 py-1 bg-[#DC2626] text-white text-[11px] font-semibold cursor-pointer"
                               >
@@ -1421,12 +1541,21 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           </label>
                           <select
                             value={activeLead.status}
-                            onChange={(e) =>
-                              onUpdateLead({
-                                ...activeLead,
-                                status: e.target.value as LeadStatus,
-                              })
-                            }
+                            onChange={async (e) => {
+                              setDashboardError('');
+                              try {
+                                await onUpdateLead({
+                                  ...activeLead,
+                                  status: e.target.value as LeadStatus,
+                                });
+                              } catch (err) {
+                                setDashboardError(
+                                  err instanceof Error
+                                    ? err.message
+                                    : 'No se pudo actualizar el estatus del prospecto.'
+                                );
+                              }
+                            }}
                             className="w-full px-3 py-2 text-xs bg-[#F9F8FA] border border-[#E6E2E8] focus:outline-none focus:border-[#892B84]"
                           >
                             {LEAD_STATUS_OPTIONS.map((st) => (
@@ -1443,12 +1572,21 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           </label>
                           <select
                             value={activeLead.assignedAdvisor}
-                            onChange={(e) =>
-                              onUpdateLead({
-                                ...activeLead,
-                                assignedAdvisor: e.target.value,
-                              })
-                            }
+                            onChange={async (e) => {
+                              setDashboardError('');
+                              try {
+                                await onUpdateLead({
+                                  ...activeLead,
+                                  assignedAdvisor: e.target.value,
+                                });
+                              } catch (err) {
+                                setDashboardError(
+                                  err instanceof Error
+                                    ? err.message
+                                    : 'No se pudo reasignar la asesora.'
+                                );
+                              }
+                            }}
                             className="w-full px-3 py-2 text-xs bg-[#F9F8FA] border border-[#E6E2E8] focus:outline-none focus:border-[#892B84]"
                           >
                             <option value="">Sin asignar</option>
@@ -1461,21 +1599,42 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         </div>
 
                         <div>
-                          <label className="block text-xs text-[#57534E] mb-1">
-                            Notas internas de seguimiento
-                          </label>
+                          <div className="flex items-center justify-between gap-2 mb-1">
+                            <label className="block text-xs text-[#57534E]">
+                              Notas internas de seguimiento
+                            </label>
+                            {notesSavedNotice && (
+                              <span className="text-[11px] font-semibold text-[#15803D] inline-flex items-center gap-1">
+                                <Check className="w-3 h-3" />
+                                <span>Notas guardadas</span>
+                              </span>
+                            )}
+                          </div>
                           <textarea
                             rows={3}
-                            value={activeLead.internalNotes}
-                            onChange={(e) =>
-                              onUpdateLead({
-                                ...activeLead,
-                                internalNotes: e.target.value,
-                              })
-                            }
+                            value={notesDraft}
+                            onChange={(e) => {
+                              setNotesDraft(e.target.value);
+                              setNotesDirty(true);
+                            }}
+                            onBlur={() => {
+                              if (notesDirty && notesDraft !== activeLead.internalNotes) {
+                                void handleSaveLeadNotes();
+                              }
+                            }}
                             placeholder="Registra acuerdos, presupuesto o siguiente paso..."
                             className="w-full px-3 py-2 text-xs bg-[#F9F8FA] border border-[#E6E2E8] focus:outline-none focus:border-[#892B84]"
                           />
+                          <div className="mt-1.5 flex justify-end">
+                            <button
+                              type="button"
+                              onClick={handleSaveLeadNotes}
+                              disabled={notesSaving || !notesDirty}
+                              className="px-3 py-1.5 border border-[#E6E2E8] bg-white text-[11px] font-semibold text-[#161513] hover:border-[#892B84] hover:text-[#892B84] disabled:opacity-50 cursor-pointer"
+                            >
+                              {notesSaving ? 'Guardando...' : 'Guardar notas'}
+                            </button>
+                          </div>
                         </div>
                       </div>
 
@@ -1486,6 +1645,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             const matchedProp = properties.find(
                               (p) => p.id === activeLead.propertyId
                             );
+                            const matchedTrasp = traspasos.find(
+                              (t) => t.id === activeLead.propertyId
+                            );
+                            const resolvedLocation = matchedProp
+                              ? `${matchedProp.zone}, ${matchedProp.state}`
+                              : matchedTrasp
+                              ? matchedTrasp.confidentialLocation
+                                ? `Ubicación confidencial · ${matchedTrasp.state}`
+                                : `${matchedTrasp.zone}, ${matchedTrasp.state}`
+                              : '';
+
                             setAgendaPrefill({
                               title: activeLead.propertyTitle
                                 ? `Visita · ${activeLead.propertyTitle}`
@@ -1496,15 +1666,21 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               propertyId: activeLead.propertyId,
                               propertyTitle: activeLead.propertyTitle,
                               propertyFolio: activeLead.propertyFolio,
+                              itemType: matchedTrasp
+                                ? 'traspaso'
+                                : matchedProp
+                                ? 'property'
+                                : 'general',
                               advisorName:
-                                activeLead.assignedAdvisor || matchedProp?.advisor.name || '',
+                                activeLead.assignedAdvisor ||
+                                matchedProp?.advisor.name ||
+                                matchedTrasp?.advisor.name ||
+                                '',
                               date:
                                 activeLead.preferredDate ||
                                 new Date().toISOString().slice(0, 10),
                               startTime: '11:00',
-                              location: matchedProp
-                                ? `${matchedProp.zone}, ${matchedProp.state}`
-                                : '',
+                              location: resolvedLocation,
                               notes: activeLead.notes,
                               status: 'Programada',
                               reminderMinutes: 60,
@@ -1770,8 +1946,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 {advisors.map((adv) => {
                   const safePhoto = sanitizeImageUrl(adv.avatarUrl);
-                  const assignedCount = properties.filter(
+                  const assignedPropsCount = properties.filter(
                     (p) => p.advisorId === adv.id || p.advisor.name === adv.name
+                  ).length;
+                  const assignedTraspCount = traspasos.filter(
+                    (t) => t.advisorId === adv.id || t.advisor.name === adv.name
                   ).length;
 
                   return (
@@ -1842,7 +2021,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
                       <div className="flex items-center justify-between gap-3 pt-1 border-t border-[#E6E2E8] text-xs">
                         <span className="font-mono text-[11px] text-[#57534E] tabular-nums">
-                          {assignedCount} {assignedCount === 1 ? 'propiedad asignada' : 'propiedades asignadas'}
+                          {assignedPropsCount}{' '}
+                          {assignedPropsCount === 1 ? 'inmueble' : 'inmuebles'} ·{' '}
+                          {assignedTraspCount}{' '}
+                          {assignedTraspCount === 1 ? 'traspaso' : 'traspasos'}
                         </span>
 
                         {session.role === 'administradora' && (
@@ -1918,7 +2100,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
           {/* VIEW 6: ADMIN PROFILE */}
           {view === 'profile' && (
-            <AdminProfile session={session} onSaveProfile={onUpdateProfile} />
+            <AdminProfile
+              session={session}
+              onSaveProfile={onUpdateProfile}
+              onChangePassword={onChangePassword}
+            />
           )}
         </main>
       </div>

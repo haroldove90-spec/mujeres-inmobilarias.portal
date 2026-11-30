@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Check, Image as ImageIcon, Plus, Star, Trash2, Upload } from 'lucide-react';
 import { PropertyListing, SiteContent, TraspasoListing } from '../../types/portal';
-import { compressImageFile } from '../../lib/imageUtils';
+import { compressImageFile, sanitizeImageUrl } from '../../lib/imageUtils';
 
 interface AdminPhotosManagerProps {
   siteContent: SiteContent;
@@ -69,9 +69,13 @@ export const AdminPhotosManager: React.FC<AdminPhotosManagerProps> = ({
   };
 
   const handleAddCoverUrl = () => {
-    const trimmed = newCoverUrl.trim();
-    if (!trimmed) return;
-    setHeroGallery((prev) => [trimmed, ...prev]);
+    const clean = sanitizeImageUrl(newCoverUrl);
+    if (!clean) {
+      setCoverError('Ingresa una URL válida de imagen (https://...).');
+      return;
+    }
+    setCoverError('');
+    setHeroGallery((prev) => [clean, ...prev]);
     setNewCoverUrl('');
   };
 
@@ -93,7 +97,7 @@ export const AdminPhotosManager: React.FC<AdminPhotosManagerProps> = ({
   const handleSaveCoverChanges = async () => {
     setCoverError('');
     setCoverSaved(false);
-    const cleanGallery = heroGallery.filter(Boolean);
+    const cleanGallery = heroGallery.map((u) => sanitizeImageUrl(u)).filter(Boolean);
     if (cleanGallery.length === 0) {
       setCoverError('Debe haber al menos una foto de portada.');
       return;
@@ -435,10 +439,13 @@ export const AdminPhotosManager: React.FC<AdminPhotosManagerProps> = ({
                   <button
                     type="button"
                     onClick={async () => {
-                      const trimmed = urlVal.trim();
-                      if (!trimmed) return;
+                      const clean = sanitizeImageUrl(urlVal);
+                      if (!clean) {
+                        setPropError('Ingresa una URL válida de fotografía (https://...).');
+                        return;
+                      }
                       setPropUrlDrafts((prev) => ({ ...prev, [prop.id]: '' }));
-                      await updatePropertyGallery(prop, [...gallery, trimmed]);
+                      await updatePropertyGallery(prop, [...gallery, clean]);
                     }}
                     className="px-3 py-1.5 bg-white border border-[#E6E2E8] text-xs font-semibold text-[#161513] hover:border-[#892B84] cursor-pointer"
                   >
@@ -577,10 +584,13 @@ export const AdminPhotosManager: React.FC<AdminPhotosManagerProps> = ({
                   <button
                     type="button"
                     onClick={async () => {
-                      const trimmed = urlVal.trim();
-                      if (!trimmed) return;
+                      const clean = sanitizeImageUrl(urlVal);
+                      if (!clean) {
+                        setTraspError('Ingresa una URL válida de fotografía (https://...).');
+                        return;
+                      }
                       setTraspUrlDrafts((prev) => ({ ...prev, [trasp.id]: '' }));
-                      await updateTraspasoGallery(trasp, [...gallery, trimmed]);
+                      await updateTraspasoGallery(trasp, [...gallery, clean]);
                     }}
                     className="px-3 py-1.5 bg-white border border-[#E6E2E8] text-xs font-semibold text-[#161513] hover:border-[#892B84] cursor-pointer"
                   >

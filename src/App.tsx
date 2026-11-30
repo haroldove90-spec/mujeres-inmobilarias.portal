@@ -23,7 +23,6 @@ import {
   DEFAULT_SITE_CONTENT,
   DEFAULT_TRASPASOS,
   HERO_IMAGE,
-  MEXICAN_STATES,
 } from './data/properties';
 import {
   AdminSession,
@@ -38,6 +37,7 @@ import {
   VisitAppointment,
 } from './types/portal';
 import {
+  changeAdminPassword,
   createLead,
   incrementTraspasoViews,
   loadPortalData,
@@ -46,7 +46,7 @@ import {
   removeAppointment,
   removeProperty,
   removeTraspaso,
-  resetAllPortalData,
+  resetSiteContentDefaults,
   saveSiteContent,
   updateAdminProfile,
   updateLead,
@@ -77,6 +77,22 @@ const NOSOTRAS_SUBITEMS: { id: NosotrasTabId; label: string }[] = [
   { id: 'valores', label: 'Valores' },
   { id: 'alianzas', label: 'Alianzas' },
 ];
+
+const SAVED_PROPS_KEY = 'mia_saved_properties_v1';
+const SAVED_TRASPASOS_KEY = 'mia_saved_traspasos_v1';
+const VIEWED_TRASPASOS_KEY = 'mia_viewed_traspasos_v1';
+
+function readSavedList(key: string, fallback: string[]): string[] {
+  if (typeof window === 'undefined') return fallback;
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : fallback;
+  } catch {
+    return fallback;
+  }
+}
 
 function checkAdminRoute(): boolean {
   if (typeof window === 'undefined') return false;
@@ -111,12 +127,21 @@ export default function App() {
   const [searchQuery, setSearchQuery] = useState('');
   const [sortBy, setSortBy] = useState<SortOption>('featured');
   const [onlySaved, setOnlySaved] = useState(false);
-  const [savedIds, setSavedIds] = useState<string[]>(['qro-campanario-01']);
+  const [savedIds, setSavedIds] = useState<string[]>(() =>
+    readSavedList(SAVED_PROPS_KEY, ['qro-campanario-01'])
+  );
 
   // Hero quick-search bar controlled state
   const [heroScope, setHeroScope] = useState<'inmuebles' | 'traspasos'>('inmuebles');
   const [heroOp, setHeroOp] = useState<OperationFilter>('Todas');
   const [heroRegion, setHeroRegion] = useState<RegionFilter>('Todas');
+  const [heroTraspGiro, setHeroTraspGiro] = useState('Todos');
+  const [heroTraspState, setHeroTraspState] = useState('Toda la República');
+  const [traspasosHeroSync, setTraspasosHeroSync] = useState<{
+    giro: string;
+    state: string;
+    nonce: number;
+  } | null>(null);
 
   // Hero image resilience & gallery carousel
   const [heroImgError, setHeroImgError] = useState(false);
@@ -125,7 +150,9 @@ export default function App() {
   // Active modals
   const [selectedProperty, setSelectedProperty] = useState<PropertyListing | null>(null);
   const [selectedTraspaso, setSelectedTraspaso] = useState<TraspasoListing | null>(null);
-  const [savedTraspasoIds, setSavedTraspasoIds] = useState<string[]>([]);
+  const [savedTraspasoIds, setSavedTraspasoIds] = useState<string[]>(() =>
+    readSavedList(SAVED_TRASPASOS_KEY, [])
+  );
 
   // Advisory contact form state
   const [contactName, setContactName] = useState('');
@@ -133,8 +160,25 @@ export default function App() {
   const [contactPhone, setContactPhone] = useState('');
   const [contactIntent, setContactIntent] = useState('Comprar propiedad');
   const [contactNotes, setContactNotes] = useState('');
+  const [contactSubmitting, setContactSubmitting] = useState(false);
   const [contactError, setContactError] = useState('');
   const [contactSubmitted, setContactSubmitted] = useState(false);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(SAVED_PROPS_KEY, JSON.stringify(savedIds));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [savedIds]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(SAVED_TRASPASOS_KEY, JSON.stringify(savedTraspasoIds));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [savedTraspasoIds]);
 
   // Hydrate persisted portal data (and full admin records when signed in)
   useEffect(() => {
@@ -259,8 +303,33 @@ export default function App() {
     avatarUrl: string;
   }) => {
     if (!adminSession) return;
+    const oldEmail = adminSession.email.trim().toLowerCase();
     const updated = await updateAdminProfile(adminSession, updates);
     setAdminSession(updated);
+    const newEmail = updated.email.trim().toLowerCase();
+    setAdvisors((prev) =>
+      prev.map((adv) => {
+        const advMail = adv.email.trim().toLowerCase();
+        if (advMail === oldEmail || advMail === newEmail) {
+          return {
+            ...adv,
+            name: updated.name,
+            email: updated.email,
+            phone: updated.whatsapp ?? adv.phone,
+            bio: updated.bio ?? adv.bio,
+            avatarUrl: updated.avatarUrl ?? adv.avatarUrl,
+          };
+        }
+        return adv;
+      })
+    );
+  };
+
+  const handleChangeAdminPassword = async (currentPassword: string, newPassword: string) => {
+    if (!adminSession) {
+      throw new Error('Tu sesión administrativa expiró. Vuelve a iniciar sesión.');
+    }
+    await changeAdminPassword(adminSession, currentPassword, newPassword);
   };
 
   const handleSaveProperty = async (item: PropertyListing) => {
@@ -284,6 +353,23 @@ export default function App() {
   };
 
   const handleOpenTraspaso = (item: TraspasoListing) => {
+    let alreadyViewed = false;
+    try {
+      const raw = window.sessionStorage.getItem(VIEWED_TRASPASOS_KEY);
+      const seen: string[] = raw ? (JSON.parse(raw) as string[]) : [];
+      alreadyViewed = seen.includes(item.id);
+      if (!alreadyViewed) {
+        window.sessionStorage.setItem(VIEWED_TRASPASOS_KEY, JSON.stringify([...seen, item.id]));
+      }
+    } catch {
+      // Ignore storage errors
+    }
+
+    if (alreadyViewed) {
+      setSelectedTraspaso(item);
+      return;
+    }
+
     const nextViews = (item.viewsCount || 0) + 1;
     const optimistic = { ...item, viewsCount: nextViews };
     setSelectedTraspaso(optimistic);
@@ -312,6 +398,34 @@ export default function App() {
   const handleSaveAdvisor = async (advisor: Advisor) => {
     const next = await upsertAdvisor(advisor, advisors, adminSession?.token);
     setAdvisors(next);
+    setProperties((prev) =>
+      prev.map((p) =>
+        p.advisorId === advisor.id
+          ? {
+              ...p,
+              advisor: {
+                name: advisor.name,
+                role: advisor.role,
+                license: advisor.license,
+              },
+            }
+          : p
+      )
+    );
+    setTraspasos((prev) =>
+      prev.map((t) =>
+        t.advisorId === advisor.id
+          ? {
+              ...t,
+              advisor: {
+                name: advisor.name,
+                role: advisor.role,
+                license: advisor.license,
+              },
+            }
+          : t
+      )
+    );
   };
 
   const handleDeleteAdvisor = async (id: string) => {
@@ -335,13 +449,8 @@ export default function App() {
   };
 
   const handleResetDefaults = async () => {
-    const fresh = await resetAllPortalData();
-    setProperties(fresh.properties);
-    setTraspasos(fresh.traspasos);
-    setAdvisors(fresh.advisors);
-    setLeads(fresh.leads);
-    setAppointments(fresh.appointments);
-    setSiteContent(fresh.siteContent);
+    const restoredContent = await resetSiteContentDefaults(adminSession?.token);
+    setSiteContent(restoredContent);
   };
 
   const sectionsEnabled = {
@@ -362,6 +471,38 @@ export default function App() {
       siteContent.nosotrasPillars.find((p) => p.id === activeNosotrasTab) ??
       siteContent.nosotrasPillars[0],
     [siteContent.nosotrasPillars, activeNosotrasTab]
+  );
+
+  const activePropertyStates = useMemo(() => {
+    const set = new Set<string>();
+    properties.forEach((p) => {
+      if (p.status !== 'Oculta' && p.state) set.add(p.state);
+    });
+    if (regionFilter !== 'Todas') set.add(regionFilter);
+    if (heroRegion !== 'Todas') set.add(heroRegion);
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'es'));
+  }, [properties, regionFilter, heroRegion]);
+
+  const activeTraspasoGiros = useMemo(() => {
+    const set = new Set<string>();
+    traspasos.forEach((t) => {
+      if (t.status !== 'Oculto' && t.giro) set.add(t.giro);
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'es'));
+  }, [traspasos]);
+
+  const activeTraspasoStates = useMemo(() => {
+    const set = new Set<string>();
+    traspasos.forEach((t) => {
+      if (t.status !== 'Oculto' && t.state) set.add(t.state);
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'es'));
+  }, [traspasos]);
+
+  const visibleSavedPropertiesCount = useMemo(
+    () =>
+      savedIds.filter((id) => properties.some((p) => p.id === id && p.status !== 'Oculta')).length,
+    [savedIds, properties]
   );
 
   const filteredProperties = useMemo(() => {
@@ -397,6 +538,19 @@ export default function App() {
     );
   };
 
+  const clearFolioQueryParam = () => {
+    if (typeof window === 'undefined') return;
+    try {
+      const url = new URL(window.location.href);
+      if (url.searchParams.has('folio')) {
+        url.searchParams.delete('folio');
+        window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
+      }
+    } catch {
+      // Ignore invalid URL context
+    }
+  };
+
   const scrollToSection = (id: string) => {
     setMobileMenuOpen(false);
     setNosotrasDropdownOpen(false);
@@ -419,6 +573,11 @@ export default function App() {
   const handleHeroSearch = (e: React.FormEvent) => {
     e.preventDefault();
     if (heroScope === 'traspasos' && sectionsEnabled.traspasos) {
+      setTraspasosHeroSync((prev) => ({
+        giro: heroTraspGiro,
+        state: heroTraspState,
+        nonce: (prev?.nonce ?? 0) + 1,
+      }));
       scrollToSection('traspasos');
       return;
     }
@@ -444,6 +603,7 @@ export default function App() {
 
   const handleContactSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (contactSubmitting) return;
     if (!contactName.trim() || !contactEmail.includes('@') || contactPhone.trim().length < 8) {
       setContactError(
         'Por favor completa tu nombre, correo electrónico válido y teléfono de contacto.'
@@ -451,16 +611,27 @@ export default function App() {
       return;
     }
     setContactError('');
-    await handleCreateLead({
-      name: contactName.trim(),
-      email: contactEmail.trim(),
-      phone: contactPhone.trim(),
-      intent: contactIntent,
-      source: 'Contacto general',
-      notes: contactNotes.trim() || `Solicitud general de ${contactIntent.toLowerCase()}.`,
-      assignedAdvisor: '',
-    });
-    setContactSubmitted(true);
+    setContactSubmitting(true);
+    try {
+      await handleCreateLead({
+        name: contactName.trim(),
+        email: contactEmail.trim(),
+        phone: contactPhone.trim(),
+        intent: contactIntent,
+        source: 'Contacto general',
+        notes: contactNotes.trim() || `Solicitud general de ${contactIntent.toLowerCase()}.`,
+        assignedAdvisor: '',
+      });
+      setContactSubmitted(true);
+    } catch (err) {
+      setContactError(
+        err instanceof Error
+          ? err.message
+          : 'No se pudo enviar tu solicitud. Por favor intenta nuevamente.'
+      );
+    } finally {
+      setContactSubmitting(false);
+    }
   };
 
   if (isAdminView) {
@@ -479,6 +650,7 @@ export default function App() {
         onBackToPortal={backToPortal}
         onLogout={handleAdminLogout}
         onUpdateProfile={handleUpdateAdminProfile}
+        onChangePassword={handleChangeAdminPassword}
         onSaveProperty={handleSaveProperty}
         onDeleteProperty={handleDeleteProperty}
         onSaveTraspaso={handleSaveTraspaso}
@@ -494,13 +666,19 @@ export default function App() {
     );
   }
 
+  const hasDossierModalOpen = Boolean(selectedProperty || selectedTraspaso);
+
   return (
     <div className="min-h-screen flex flex-col bg-white text-[#161513] overflow-x-clip">
       <SplashScreen />
       <OfflineIndicator />
 
       {/* Strict 3-Zone Top Bar */}
-      <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-xs border-b border-[#E6E2E8]">
+      <header
+        className={`sticky top-0 z-40 bg-white/95 backdrop-blur-xs border-b border-[#E6E2E8] ${
+          hasDossierModalOpen ? 'print:hidden' : ''
+        }`}
+      >
         <div className="max-w-[1280px] mx-auto px-3 sm:px-6 lg:px-10 h-16 sm:h-[72px] flex items-center justify-between gap-2 sm:gap-4 lg:gap-6">
           {/* Zone 1: Brand Logo */}
           <a
@@ -748,7 +926,7 @@ export default function App() {
         )}
       </header>
 
-      <main className="flex-1 bg-white">
+      <main className={`flex-1 bg-white ${hasDossierModalOpen ? 'print:hidden' : ''}`}>
         {/* Section 1: Inicio (Hero Split + Quick Finder) */}
         <section id="inicio" className="bg-white border-b border-[#E6E2E8]">
           <div className="max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-10 py-10 sm:py-14 lg:py-20">
@@ -839,7 +1017,7 @@ export default function App() {
                           className="w-full px-3 py-2.5 text-sm bg-[#F9F8FA] border border-[#E6E2E8] text-[#161513] focus:outline-none focus:border-[#892B84]"
                         >
                           <option value="Todas">Toda la República</option>
-                          {MEXICAN_STATES.map((st) => (
+                          {activePropertyStates.map((st) => (
                             <option key={st} value={st}>
                               {st}
                             </option>
@@ -848,9 +1026,50 @@ export default function App() {
                       </div>
                     </div>
                   ) : (
-                    <p className="text-xs leading-relaxed text-[#57534E] bg-[#F9F8FA] border border-[#E6E2E8] p-3">
-                      Explora negocios verificados en operación con ventas comprobables, ROI estimado, inventario incluido y manejo confidencial.
-                    </p>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div>
+                        <label
+                          htmlFor="hero-trasp-giro"
+                          className="block text-[11px] uppercase tracking-[0.16em] text-[#57534E] mb-1.5"
+                        >
+                          Giro comercial
+                        </label>
+                        <select
+                          id="hero-trasp-giro"
+                          value={heroTraspGiro}
+                          onChange={(e) => setHeroTraspGiro(e.target.value)}
+                          className="w-full px-3 py-2.5 text-sm bg-[#F9F8FA] border border-[#E6E2E8] text-[#161513] focus:outline-none focus:border-[#892B84]"
+                        >
+                          <option value="Todos">Todos los giros</option>
+                          {activeTraspasoGiros.map((g) => (
+                            <option key={g} value={g}>
+                              {g}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label
+                          htmlFor="hero-trasp-state"
+                          className="block text-[11px] uppercase tracking-[0.16em] text-[#57534E] mb-1.5"
+                        >
+                          Estado
+                        </label>
+                        <select
+                          id="hero-trasp-state"
+                          value={heroTraspState}
+                          onChange={(e) => setHeroTraspState(e.target.value)}
+                          className="w-full px-3 py-2.5 text-sm bg-[#F9F8FA] border border-[#E6E2E8] text-[#161513] focus:outline-none focus:border-[#892B84]"
+                        >
+                          <option value="Toda la República">Toda la República</option>
+                          {activeTraspasoStates.map((st) => (
+                            <option key={st} value={st}>
+                              {st}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
                   )}
 
                   <div className="flex flex-wrap items-center gap-3 pt-1">
@@ -1218,7 +1437,7 @@ export default function App() {
                   className="flex-1 sm:flex-none px-3 py-2 text-xs bg-white border border-[#E6E2E8] text-[#161513] focus:outline-none focus:border-[#892B84]"
                 >
                   <option value="Todas">Todas las plazas</option>
-                  {MEXICAN_STATES.map((st) => (
+                  {activePropertyStates.map((st) => (
                     <option key={st} value={st}>
                       {st}
                     </option>
@@ -1236,7 +1455,7 @@ export default function App() {
                   }`}
                 >
                   <Bookmark className={`w-3.5 h-3.5 ${onlySaved ? 'fill-current' : ''}`} />
-                  <span className="tabular-nums">Guardadas ({savedIds.length})</span>
+                  <span className="tabular-nums">Guardadas ({visibleSavedPropertiesCount})</span>
                 </button>
               </div>
 
@@ -1300,6 +1519,7 @@ export default function App() {
             traspasos={traspasos}
             siteContent={siteContent}
             savedIds={savedTraspasoIds}
+            externalFilters={traspasosHeroSync}
             onToggleSave={toggleSaveTraspaso}
             onSelectTraspaso={handleOpenTraspaso}
           />
@@ -1541,9 +1761,12 @@ export default function App() {
                       </span>
                       <button
                         type="submit"
-                        className="px-6 py-3 bg-[#892B84] text-white text-xs font-semibold hover:bg-[#9E3599] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                        disabled={contactSubmitting}
+                        className="px-6 py-3 bg-[#892B84] text-white text-xs font-semibold hover:bg-[#9E3599] transition-colors whitespace-nowrap shrink-0 disabled:opacity-60 cursor-pointer"
                       >
-                        {siteContent.contactSubmitLabel || 'Solicitar asesoría gratuita'}
+                        {contactSubmitting
+                          ? 'Enviando solicitud...'
+                          : siteContent.contactSubmitLabel || 'Solicitar asesoría gratuita'}
                       </button>
                     </div>
                   </form>
@@ -1556,7 +1779,7 @@ export default function App() {
       </main>
 
       {/* Quiet Editorial Footer */}
-      <footer className="bg-white border-t border-[#E6E2E8] py-10">
+      <footer className={`bg-white border-t border-[#E6E2E8] py-10 ${hasDossierModalOpen ? 'print:hidden' : ''}`}>
         <div className="max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-10 flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
           <div className="flex items-center gap-4">
             <BrandLogo className="h-11 w-auto" />
@@ -1608,19 +1831,24 @@ export default function App() {
         </div>
       </footer>
 
-      <WhatsAppButton
-        enabled={siteContent.whatsappEnabled}
-        phoneNumber={siteContent.whatsappNumber}
-        label={siteContent.whatsappLabel}
-        message={siteContent.whatsappMessage}
-      />
+      <div className={hasDossierModalOpen ? 'print:hidden' : undefined}>
+        <WhatsAppButton
+          enabled={siteContent.whatsappEnabled}
+          phoneNumber={siteContent.whatsappNumber}
+          label={siteContent.whatsappLabel}
+          message={siteContent.whatsappMessage}
+        />
+      </div>
 
       {/* Property Technical Dossier Modal */}
       <PropertyModal
         property={selectedProperty}
         whatsappEnabled={siteContent.whatsappEnabled}
         whatsappNumber={siteContent.whatsappNumber}
-        onClose={() => setSelectedProperty(null)}
+        onClose={() => {
+          setSelectedProperty(null);
+          clearFolioQueryParam();
+        }}
         onCreateLead={handleCreateLead}
       />
 
@@ -1633,7 +1861,10 @@ export default function App() {
         whatsappNumber={siteContent.whatsappNumber}
         onToggleSave={toggleSaveTraspaso}
         onSelectSimilar={handleOpenTraspaso}
-        onClose={() => setSelectedTraspaso(null)}
+        onClose={() => {
+          setSelectedTraspaso(null);
+          clearFolioQueryParam();
+        }}
         onCreateLead={handleCreateLead}
       />
     </div>

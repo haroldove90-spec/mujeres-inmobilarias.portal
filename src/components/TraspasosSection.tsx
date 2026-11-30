@@ -1,7 +1,6 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Bookmark, RotateCcw, Search, SlidersHorizontal } from 'lucide-react';
 import { SiteContent, TraspasoListing, TraspasoOperatingStatus } from '../types/portal';
-import { MEXICAN_STATES, TRASPASO_GIROS } from '../data/properties';
 import { TraspasoCard } from './TraspasoCard';
 
 type TraspasoSort = 'featured' | 'price-asc' | 'profit-desc' | 'payback-asc';
@@ -10,6 +9,7 @@ interface TraspasosSectionProps {
   traspasos: TraspasoListing[];
   siteContent: SiteContent;
   savedIds: string[];
+  externalFilters?: { giro: string; state: string; nonce: number } | null;
   onToggleSave: (id: string) => void;
   onSelectTraspaso: (item: TraspasoListing) => void;
 }
@@ -18,6 +18,7 @@ export const TraspasosSection: React.FC<TraspasosSectionProps> = ({
   traspasos,
   siteContent,
   savedIds,
+  externalFilters,
   onToggleSave,
   onSelectTraspaso,
 }) => {
@@ -37,21 +38,39 @@ export const TraspasosSection: React.FC<TraspasosSectionProps> = ({
   const [sortBy, setSortBy] = useState<TraspasoSort>('featured');
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
 
+  useEffect(() => {
+    if (!externalFilters || externalFilters.nonce <= 0) return;
+    setGiroFilter(externalFilters.giro || 'Todos');
+    setStateFilter(externalFilters.state || 'Toda la República');
+    setOnlySaved(false);
+  }, [externalFilters]);
+
+  const activeTraspasos = useMemo(
+    () => traspasos.filter((t) => t.status !== 'Oculto'),
+    [traspasos]
+  );
+
   const availableStates = useMemo(() => {
-    const set = new Set<string>(MEXICAN_STATES);
-    traspasos.forEach((t) => {
+    const set = new Set<string>();
+    activeTraspasos.forEach((t) => {
       if (t.state) set.add(t.state);
     });
+    if (stateFilter !== 'Toda la República') {
+      set.add(stateFilter);
+    }
     return Array.from(set).sort((a, b) => a.localeCompare(b, 'es'));
-  }, [traspasos]);
+  }, [activeTraspasos, stateFilter]);
 
   const availableGiros = useMemo(() => {
-    const set = new Set<string>(TRASPASO_GIROS);
-    traspasos.forEach((t) => {
+    const set = new Set<string>();
+    activeTraspasos.forEach((t) => {
       if (t.giro) set.add(t.giro);
     });
-    return Array.from(set);
-  }, [traspasos]);
+    if (giroFilter !== 'Todos') {
+      set.add(giroFilter);
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'es'));
+  }, [activeTraspasos, giroFilter]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -169,7 +188,10 @@ export const TraspasosSection: React.FC<TraspasosSectionProps> = ({
               }`}
             >
               <Bookmark className={`w-3.5 h-3.5 ${onlySaved ? 'fill-current' : ''}`} />
-              <span>Guardados ({savedIds.filter((id) => traspasos.some((t) => t.id === id)).length})</span>
+              <span>
+                Guardados (
+                {savedIds.filter((id) => activeTraspasos.some((t) => t.id === id)).length})
+              </span>
             </button>
 
             <select

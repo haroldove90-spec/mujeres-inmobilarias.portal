@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Camera, Check, ShieldCheck, Trash2, Upload, User } from 'lucide-react';
+import { Camera, Check, KeyRound, ShieldCheck, Trash2, Upload, User } from 'lucide-react';
 import { AdminSession } from '../../types/portal';
 import { compressImageFile, getInitials, sanitizeImageUrl } from '../../lib/imageUtils';
 
@@ -15,9 +15,14 @@ export interface AdminProfileUpdates {
 interface AdminProfileProps {
   session: AdminSession;
   onSaveProfile: (updates: AdminProfileUpdates) => Promise<void>;
+  onChangePassword: (currentPassword: string, newPassword: string) => Promise<void>;
 }
 
-export const AdminProfile: React.FC<AdminProfileProps> = ({ session, onSaveProfile }) => {
+export const AdminProfile: React.FC<AdminProfileProps> = ({
+  session,
+  onSaveProfile,
+  onChangePassword,
+}) => {
   const [fullName, setFullName] = useState(session.name);
   const [email, setEmail] = useState(session.email);
   const [whatsapp, setWhatsapp] = useState(session.whatsapp ?? '');
@@ -28,6 +33,13 @@ export const AdminProfile: React.FC<AdminProfileProps> = ({ session, onSaveProfi
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState('');
+
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [changingPassword, setChangingPassword] = useState(false);
+  const [passwordSaved, setPasswordSaved] = useState(false);
+  const [passwordError, setPasswordError] = useState('');
 
   useEffect(() => {
     setFullName(session.name);
@@ -92,7 +104,43 @@ export const AdminProfile: React.FC<AdminProfileProps> = ({ session, onSaveProfi
     }
   };
 
+  const handlePasswordSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPasswordError('');
+    setPasswordSaved(false);
+
+    if (!currentPassword) {
+      setPasswordError('Ingresa tu contraseña actual.');
+      return;
+    }
+    if (newPassword.length < 8) {
+      setPasswordError('La nueva contraseña debe tener al menos 8 caracteres.');
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setPasswordError('Las contraseñas nuevas no coinciden.');
+      return;
+    }
+
+    setChangingPassword(true);
+    try {
+      await onChangePassword(currentPassword, newPassword);
+      setCurrentPassword('');
+      setNewPassword('');
+      setConfirmPassword('');
+      setPasswordSaved(true);
+      window.setTimeout(() => setPasswordSaved(false), 4000);
+    } catch (err) {
+      setPasswordError(
+        err instanceof Error ? err.message : 'No se pudo actualizar la contraseña.'
+      );
+    } finally {
+      setChangingPassword(false);
+    }
+  };
+
   return (
+    <div className="space-y-8">
     <form onSubmit={handleSubmit} className="space-y-6">
       <div className="bg-white border border-[#E6E2E8] p-5 sm:p-6 flex flex-wrap items-center justify-between gap-4">
         <div>
@@ -281,5 +329,84 @@ export const AdminProfile: React.FC<AdminProfileProps> = ({ session, onSaveProfi
         </section>
       </div>
     </form>
+
+    {/* Sibling Password Change Form */}
+    <form onSubmit={handlePasswordSubmit} className="bg-white border border-[#E6E2E8] p-6 space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-[#E6E2E8]">
+        <div>
+          <h3 className="font-sans text-sm font-semibold text-[#161513] inline-flex items-center gap-2">
+            <KeyRound className="w-4 h-4 text-[#892B84]" />
+            <span>Seguridad de acceso · Cambiar contraseña</span>
+          </h3>
+          <p className="text-xs text-[#57534E] mt-0.5">
+            Actualiza tu contraseña de ingreso al panel administrativo (mínimo 8 caracteres).
+          </p>
+        </div>
+
+        <button
+          type="submit"
+          disabled={changingPassword}
+          className="inline-flex items-center gap-2 px-4 py-2 border border-[#892B84] bg-white text-[#892B84] hover:bg-[#892B84] hover:text-white text-xs font-semibold transition-colors disabled:opacity-60 cursor-pointer"
+        >
+          {passwordSaved ? <Check className="w-3.5 h-3.5" /> : null}
+          <span>
+            {changingPassword
+              ? 'Actualizando...'
+              : passwordSaved
+              ? 'Contraseña actualizada'
+              : 'Actualizar contraseña'}
+          </span>
+        </button>
+      </div>
+
+      {passwordError && (
+        <div className="p-3 bg-[#FEF2F2] border border-[#FECACA] text-xs text-[#B91C1C]">
+          {passwordError}
+        </div>
+      )}
+
+      {passwordSaved && (
+        <div className="p-3 bg-[#F0FDF4] border border-[#BBF7D0] text-xs text-[#15803D]">
+          Tu contraseña se actualizó correctamente. Úsala en tu próximo inicio de sesión.
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <div>
+          <label className="block text-xs text-[#57534E] mb-1">Contraseña actual *</label>
+          <input
+            type="password"
+            value={currentPassword}
+            onChange={(e) => setCurrentPassword(e.target.value)}
+            autoComplete="current-password"
+            placeholder="••••••••"
+            className="w-full px-3 py-2.5 text-xs bg-[#F9F8FA] border border-[#E6E2E8] focus:outline-none focus:border-[#892B84]"
+          />
+        </div>
+        <div>
+          <label className="block text-xs text-[#57534E] mb-1">Nueva contraseña *</label>
+          <input
+            type="password"
+            value={newPassword}
+            onChange={(e) => setNewPassword(e.target.value)}
+            autoComplete="new-password"
+            placeholder="Mínimo 8 caracteres"
+            className="w-full px-3 py-2.5 text-xs bg-[#F9F8FA] border border-[#E6E2E8] focus:outline-none focus:border-[#892B84]"
+          />
+        </div>
+        <div>
+          <label className="block text-xs text-[#57534E] mb-1">Confirmar nueva contraseña *</label>
+          <input
+            type="password"
+            value={confirmPassword}
+            onChange={(e) => setConfirmPassword(e.target.value)}
+            autoComplete="new-password"
+            placeholder="Repite la nueva contraseña"
+            className="w-full px-3 py-2.5 text-xs bg-[#F9F8FA] border border-[#E6E2E8] focus:outline-none focus:border-[#892B84]"
+          />
+        </div>
+      </div>
+    </form>
+    </div>
   );
 };

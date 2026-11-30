@@ -31,6 +31,8 @@ export const PropertyModal: React.FC<PropertyModalProps> = ({
   const [preferredDate, setPreferredDate] = useState('');
   const [honeypot, setHoneypot] = useState('');
   const [copiedLink, setCopiedLink] = useState(false);
+  const [shareFallbackUrl, setShareFallbackUrl] = useState('');
+  const [submitting, setSubmitting] = useState(false);
   const [submitted, setSubmitted] = useState(false);
   const [formError, setFormError] = useState('');
 
@@ -38,6 +40,7 @@ export const PropertyModal: React.FC<PropertyModalProps> = ({
     setImgError(false);
     setActivePhotoIndex(0);
     setSubmitted(false);
+    setSubmitting(false);
     setFormError('');
     setVisitorName(clientSession?.fullName ?? '');
     setVisitorEmail(clientSession?.email ?? '');
@@ -45,6 +48,7 @@ export const PropertyModal: React.FC<PropertyModalProps> = ({
     setPreferredDate('');
     setHoneypot('');
     setCopiedLink(false);
+    setShareFallbackUrl('');
   }, [property?.id, clientSession]);
 
   useEffect(() => {
@@ -64,38 +68,49 @@ export const PropertyModal: React.FC<PropertyModalProps> = ({
 
   const handleTourRequest = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (honeypot.trim() !== '') return;
+    if (submitting || honeypot.trim() !== '') return;
     if (!visitorName.trim() || !visitorEmail.includes('@') || visitorPhone.trim().length < 8) {
       setFormError('Por favor ingresa tu nombre, correo válido y teléfono a 8+ dígitos.');
       return;
     }
     setFormError('');
-    await onCreateLead({
-      name: visitorName.trim(),
-      email: visitorEmail.trim(),
-      phone: visitorPhone.trim(),
-      intent: 'Recorrido privado',
-      source: 'Ficha de propiedad',
-      propertyId: property.id,
-      propertyTitle: property.title,
-      propertyFolio: property.folio,
-      preferredDate: preferredDate || undefined,
-      notes: `Solicitud de visita para ${property.title} (${property.folio}).`,
-      assignedAdvisor: property.advisor.name,
-    });
-    setSubmitted(true);
+    setSubmitting(true);
+    try {
+      await onCreateLead({
+        name: visitorName.trim(),
+        email: visitorEmail.trim(),
+        phone: visitorPhone.trim(),
+        intent: 'Recorrido privado',
+        source: 'Ficha de propiedad',
+        propertyId: property.id,
+        propertyTitle: property.title,
+        propertyFolio: property.folio,
+        preferredDate: preferredDate || undefined,
+        notes: `Solicitud de visita para ${property.title} (${property.folio}).`,
+        assignedAdvisor: property.advisor.name,
+      });
+      setSubmitted(true);
+    } catch (err) {
+      setFormError(
+        err instanceof Error
+          ? err.message
+          : 'No se pudo enviar tu solicitud. Por favor intenta de nuevo.'
+      );
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-[#161513]/70 backdrop-blur-xs"
+      className="print-dossier-overlay fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-[#161513]/70 backdrop-blur-xs"
       role="dialog"
       aria-modal="true"
       aria-labelledby="modal-property-title"
       onClick={onClose}
     >
       <div
-        className="relative w-full max-w-4xl max-h-[92vh] overflow-y-auto bg-white border border-[#E6E2E8] shadow-2xl"
+        className="print-dossier-card relative w-full max-w-4xl max-h-[92vh] overflow-y-auto bg-white border border-[#E6E2E8] shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Top bar */}
@@ -113,18 +128,23 @@ export const PropertyModal: React.FC<PropertyModalProps> = ({
               </>
             )}
           </div>
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-2 shrink-0 print:hidden">
             <button
               type="button"
               onClick={async () => {
                 const shareUrl = `${window.location.origin}/?folio=${encodeURIComponent(property.folio)}#inmuebles`;
                 try {
+                  if (!navigator.clipboard?.writeText) {
+                    throw new Error('Clipboard unavailable');
+                  }
                   await navigator.clipboard.writeText(shareUrl);
+                  setCopiedLink(true);
+                  setShareFallbackUrl('');
+                  window.setTimeout(() => setCopiedLink(false), 2400);
                 } catch {
-                  // clipboard unavailable in restricted context
+                  setCopiedLink(false);
+                  setShareFallbackUrl(shareUrl);
                 }
-                setCopiedLink(true);
-                window.setTimeout(() => setCopiedLink(false), 2400);
               }}
               aria-label="Copiar enlace de la propiedad"
               title="Compartir enlace directo"
@@ -154,6 +174,26 @@ export const PropertyModal: React.FC<PropertyModalProps> = ({
           </div>
         </div>
 
+        {shareFallbackUrl && (
+          <div className="px-4 sm:px-6 py-2.5 bg-[#F9F5F9] border-b border-[#E6E2E8] flex flex-wrap items-center gap-2 text-xs print:hidden">
+            <span className="text-[#57534E] font-medium">Copia el enlace directo:</span>
+            <input
+              type="text"
+              readOnly
+              value={shareFallbackUrl}
+              onFocus={(e) => e.currentTarget.select()}
+              className="flex-1 min-w-[200px] px-2.5 py-1 bg-white border border-[#E6E2E8] font-mono text-[11px] text-[#161513]"
+            />
+            <button
+              type="button"
+              onClick={() => setShareFallbackUrl('')}
+              className="px-2 py-1 text-[#57534E] hover:text-[#161513] cursor-pointer"
+            >
+              Cerrar
+            </button>
+          </div>
+        )}
+
         {/* Media header */}
         <div className="bg-[#F9F8FA] border-b border-[#E6E2E8]">
           <div className="aspect-[16/9] w-full overflow-hidden">
@@ -174,7 +214,7 @@ export const PropertyModal: React.FC<PropertyModalProps> = ({
           </div>
 
           {photos.length > 1 && (
-            <div className="px-4 sm:px-6 py-3 flex items-center gap-2.5 overflow-x-auto border-t border-[#E6E2E8] bg-white">
+            <div className="px-4 sm:px-6 py-3 flex items-center gap-2.5 overflow-x-auto border-t border-[#E6E2E8] bg-white print:hidden">
               {photos.map((url, index) => (
                 <button
                   key={`${url}-${index}`}
@@ -317,7 +357,7 @@ export const PropertyModal: React.FC<PropertyModalProps> = ({
                 </p>
               </div>
             ) : (
-              <form onSubmit={handleTourRequest} className="space-y-3.5">
+              <form onSubmit={handleTourRequest} className="space-y-3.5 print:hidden">
                 <h3 className="font-sans text-sm font-semibold text-[#161513]">
                   Agendar recorrido privado
                 </h3>
@@ -376,9 +416,10 @@ export const PropertyModal: React.FC<PropertyModalProps> = ({
                 {formError && <p className="text-xs text-[#9A3412]">{formError}</p>}
                 <button
                   type="submit"
-                  className="w-full py-2.5 px-4 bg-[#892B84] text-white text-xs font-semibold hover:bg-[#6E206A] transition-colors cursor-pointer"
+                  disabled={submitting}
+                  className="w-full py-2.5 px-4 bg-[#892B84] text-white text-xs font-semibold hover:bg-[#6E206A] transition-colors disabled:opacity-60 cursor-pointer"
                 >
-                  Solicitar visita y dossier
+                  {submitting ? 'Enviando solicitud...' : 'Solicitar visita y dossier'}
                 </button>
                 <p className="text-[10px] leading-relaxed text-[#57534E]">
                   Datos protegidos conforme a la LFPDPPP. Atención confidencial sin compromiso.
@@ -387,7 +428,7 @@ export const PropertyModal: React.FC<PropertyModalProps> = ({
             )}
 
             {whatsappEnabled && whatsappNumber && whatsappNumber.replace(/\D/g, '') && (
-              <div className="pt-3 border-t border-[#E6E2E8]">
+              <div className="pt-3 border-t border-[#E6E2E8] print:hidden">
                 <a
                   href={buildWhatsAppHref(
                     whatsappNumber,

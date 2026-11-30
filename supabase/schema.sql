@@ -168,6 +168,7 @@ create table if not exists public.appointments (
   property_id text null,
   property_title text null,
   property_folio text null,
+  item_type text not null default 'property',
   advisor_name text not null default '',
   visit_date text not null,
   start_time text not null,
@@ -179,6 +180,10 @@ create table if not exists public.appointments (
   lead_id text null,
   created_at timestamptz not null default now()
 );
+
+alter table public.appointments add column if not exists item_type text not null default 'property';
+alter table public.appointments drop constraint if exists appointments_item_type_check;
+alter table public.appointments add constraint appointments_item_type_check check (item_type in ('property', 'traspaso', 'general'));
 
 alter table public.leads drop constraint if exists leads_source_check;
 alter table public.leads add constraint leads_source_check check (source in ('Contacto general', 'Ficha de propiedad', 'Ficha de traspaso'));
@@ -372,6 +377,8 @@ begin
     return jsonb_build_object('ok', false, 'error', 'Usuario o contraseña incorrectos.');
   end if;
 
+  delete from public.portal_sessions where expires_at <= now();
+
   v_token := encode(gen_random_bytes(32), 'hex');
   insert into public.portal_sessions (token, user_id, role)
   values (v_token, v_user.id, v_user.role);
@@ -411,12 +418,16 @@ as $$
 declare
   v_user_id uuid;
   v_role text;
+  v_old_email text;
   v_email text := lower(trim(coalesce(p_email, '')));
   v_full_name text := trim(coalesce(p_full_name, ''));
+  v_whatsapp text := trim(coalesce(p_whatsapp, ''));
+  v_bio text := trim(coalesce(p_bio, ''));
+  v_avatar text := trim(coalesce(p_avatar_url, ''));
   v_user public.portal_users%rowtype;
 begin
-  select s.user_id, u.role
-  into v_user_id, v_role
+  select s.user_id, u.role, lower(u.email)
+  into v_user_id, v_role, v_old_email
   from public.portal_sessions s
   join public.portal_users u on u.id = s.user_id
   where s.token = p_token
@@ -447,12 +458,21 @@ begin
   update public.portal_users
   set full_name = v_full_name,
       email = v_email,
-      whatsapp = trim(coalesce(p_whatsapp, '')),
+      whatsapp = v_whatsapp,
       job_title = trim(coalesce(p_job_title, '')),
-      bio = trim(coalesce(p_bio, '')),
-      avatar_url = trim(coalesce(p_avatar_url, ''))
+      bio = v_bio,
+      avatar_url = v_avatar
   where id = v_user_id
   returning * into v_user;
+
+  -- Sincroniza automáticamente si la cuenta corresponde a una asesora del directorio
+  update public.advisors
+  set name = v_full_name,
+      email = v_email,
+      phone = case when v_whatsapp <> '' then v_whatsapp else phone end,
+      bio = case when v_bio <> '' then v_bio else bio end,
+      avatar_url = v_avatar
+  where lower(email) = v_old_email or lower(email) = v_email;
 
   return jsonb_build_object(
     'ok', true,
@@ -468,6 +488,47 @@ begin
       'role', v_user.role
     )
   );
+end;
+$$;
+
+create or replace function public.admin_change_own_password(
+  p_token text,
+  p_current_password text,
+  p_new_password text
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, extensions
+as $$
+declare
+  v_user public.portal_users%rowtype;
+begin
+  select u.*
+  into v_user
+  from public.portal_sessions s
+  join public.portal_users u on u.id = s.user_id
+  where s.token = p_token
+    and s.expires_at > now()
+    and u.active = true;
+
+  if v_user.id is null or v_user.role not in ('administradora', 'asesora') then
+    return jsonb_build_object('ok', false, 'error', 'Sesión administrativa no autorizada.');
+  end if;
+
+  if v_user.password_hash <> crypt(coalesce(p_current_password, ''), v_user.password_hash) then
+    return jsonb_build_object('ok', false, 'error', 'La contraseña actual es incorrecta.');
+  end if;
+
+  if length(coalesce(p_new_password, '')) < 8 then
+    return jsonb_build_object('ok', false, 'error', 'La nueva contraseña debe tener al menos 8 caracteres.');
+  end if;
+
+  update public.portal_users
+  set password_hash = crypt(p_new_password, gen_salt('bf', 10))
+  where id = v_user.id;
+
+  return jsonb_build_object('ok', true);
 end;
 $$;
 
@@ -655,6 +716,21 @@ begin
     bio = excluded.bio,
     avatar_url = excluded.avatar_url,
     active = excluded.active;
+
+  -- Propaga cambios de la asesora hacia inmuebles y traspasos asignados
+  update public.properties
+  set advisor_name = p_item->>'name',
+      advisor_role = p_item->>'role',
+      advisor_license = coalesce(p_item->>'license', ''),
+      updated_at = now()
+  where advisor_id = p_item->>'id';
+
+  update public.traspasos
+  set advisor_name = p_item->>'name',
+      advisor_role = p_item->>'role',
+      advisor_license = coalesce(p_item->>'license', ''),
+      updated_at = now()
+  where advisor_id = p_item->>'id';
 end;
 $$;
 
@@ -667,6 +743,63 @@ as $$
 begin
   perform public.require_admin_role(p_token, true);
   delete from public.advisors where id = p_id;
+end;
+$$;
+
+create or replace function public.submit_public_lead(p_item jsonb)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, extensions
+as $$
+declare
+  v_name text := trim(coalesce(p_item->>'name', ''));
+  v_email text := trim(coalesce(p_item->>'email', ''));
+  v_phone text := trim(coalesce(p_item->>'phone', ''));
+  v_source text := trim(coalesce(p_item->>'source', 'Contacto general'));
+  v_id uuid;
+  v_created_at timestamptz;
+begin
+  if length(v_name) < 2 then
+    return jsonb_build_object('ok', false, 'error', 'Ingresa tu nombre completo.');
+  end if;
+  if position('@' in v_email) <= 1 then
+    return jsonb_build_object('ok', false, 'error', 'Ingresa un correo electrónico válido.');
+  end if;
+  if length(regexp_replace(v_phone, '\D', '', 'g')) < 8 then
+    return jsonb_build_object('ok', false, 'error', 'Ingresa un teléfono válido de al menos 8 dígitos.');
+  end if;
+  if v_source not in ('Contacto general', 'Ficha de propiedad', 'Ficha de traspaso') then
+    v_source := 'Contacto general';
+  end if;
+
+  insert into public.leads (
+    name, email, phone, intent, source,
+    property_id, property_title, property_folio,
+    preferred_date, notes, internal_notes, assigned_advisor, status
+  )
+  values (
+    v_name,
+    v_email,
+    v_phone,
+    coalesce(nullif(trim(p_item->>'intent'), ''), 'Asesoría general'),
+    v_source,
+    nullif(trim(coalesce(p_item->>'property_id', '')), ''),
+    nullif(trim(coalesce(p_item->>'property_title', '')), ''),
+    nullif(trim(coalesce(p_item->>'property_folio', '')), ''),
+    nullif(trim(coalesce(p_item->>'preferred_date', '')), ''),
+    coalesce(p_item->>'notes', ''),
+    '',
+    coalesce(p_item->>'assigned_advisor', ''),
+    'Nuevo'
+  )
+  returning id, created_at into v_id, v_created_at;
+
+  return jsonb_build_object(
+    'ok', true,
+    'id', v_id,
+    'created_at', v_created_at
+  );
 end;
 $$;
 
@@ -745,7 +878,7 @@ begin
 
   insert into public.appointments (
     id, title, client_name, client_phone, client_email,
-    property_id, property_title, property_folio, advisor_name,
+    property_id, property_title, property_folio, item_type, advisor_name,
     visit_date, start_time, duration_minutes, location,
     notes, status, reminder_minutes, lead_id
   )
@@ -758,6 +891,11 @@ begin
     nullif(p_item->>'property_id', ''),
     nullif(p_item->>'property_title', ''),
     nullif(p_item->>'property_folio', ''),
+    case
+      when coalesce(p_item->>'item_type', '') in ('property', 'traspaso', 'general')
+        then p_item->>'item_type'
+      else 'property'
+    end,
     coalesce(p_item->>'advisor_name', ''),
     p_item->>'visit_date',
     p_item->>'start_time',
@@ -776,6 +914,7 @@ begin
     property_id = excluded.property_id,
     property_title = excluded.property_title,
     property_folio = excluded.property_folio,
+    item_type = excluded.item_type,
     advisor_name = excluded.advisor_name,
     visit_date = excluded.visit_date,
     start_time = excluded.start_time,
@@ -950,9 +1089,12 @@ begin
 end;
 $$;
 
+grant execute on function public.register_client_user(text, text, text, text, text) to anon, authenticated;
 grant execute on function public.login_portal_user(text, text, text) to anon, authenticated;
 grant execute on function public.logout_portal_user(text) to anon, authenticated;
+grant execute on function public.submit_public_lead(jsonb) to anon, authenticated;
 grant execute on function public.admin_update_own_profile(text, text, text, text, text, text, text) to anon, authenticated;
+grant execute on function public.admin_change_own_password(text, text, text) to anon, authenticated;
 grant execute on function public.admin_list_properties(text) to anon, authenticated;
 grant execute on function public.admin_upsert_property(text, jsonb) to anon, authenticated;
 grant execute on function public.admin_delete_property(text, text) to anon, authenticated;

@@ -8,7 +8,7 @@ import {
   PropertyStatus,
   RegionState,
 } from '../../types/portal';
-import { compressImageFile } from '../../lib/imageUtils';
+import { compressImageFile, sanitizeImageUrl } from '../../lib/imageUtils';
 import { MEXICAN_STATES } from '../../data/properties';
 
 interface PropertyEditorModalProps {
@@ -124,9 +124,13 @@ export const PropertyEditorModal: React.FC<PropertyEditorModalProps> = ({
   };
 
   const handleAddImageUrl = () => {
-    const trimmed = newImageUrl.trim();
-    if (!trimmed) return;
-    setGallery((prev) => [...prev, trimmed]);
+    const clean = sanitizeImageUrl(newImageUrl);
+    if (!clean) {
+      setError('Ingresa una URL válida de fotografía (https://...).');
+      return;
+    }
+    setError('');
+    setGallery((prev) => [...prev, clean]);
     setNewImageUrl('');
   };
 
@@ -170,7 +174,8 @@ export const PropertyEditorModal: React.FC<PropertyEditorModalProps> = ({
       .map((line) => line.trim())
       .filter(Boolean);
 
-    const cleanGallery = gallery.length > 0 ? gallery : [DEFAULT_FALLBACK_IMAGE];
+    const sanitizedGallery = gallery.map((u) => sanitizeImageUrl(u)).filter(Boolean);
+    const cleanGallery = sanitizedGallery.length > 0 ? sanitizedGallery : [DEFAULT_FALLBACK_IMAGE];
 
     const record: PropertyListing = {
       id: initialProperty?.id ?? `prop-${Date.now()}`,

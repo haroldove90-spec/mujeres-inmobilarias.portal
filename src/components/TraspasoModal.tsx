@@ -48,6 +48,8 @@ export const TraspasoModal: React.FC<TraspasoModalProps> = ({
   const [imgError, setImgError] = useState(false);
   const [activePhotoIndex, setActivePhotoIndex] = useState(0);
   const [copiedLink, setCopiedLink] = useState(false);
+  const [shareFallbackUrl, setShareFallbackUrl] = useState('');
+  const [submitting, setSubmitting] = useState(false);
 
   const [visitorName, setVisitorName] = useState('');
   const [visitorEmail, setVisitorEmail] = useState('');
@@ -63,6 +65,8 @@ export const TraspasoModal: React.FC<TraspasoModalProps> = ({
     setImgError(false);
     setActivePhotoIndex(0);
     setCopiedLink(false);
+    setShareFallbackUrl('');
+    setSubmitting(false);
     setSubmitted(false);
     setFormError('');
     setHumanVerified(false);
@@ -118,11 +122,16 @@ export const TraspasoModal: React.FC<TraspasoModalProps> = ({
   const handleCopyShareLink = async () => {
     const shareUrl = `${window.location.origin}/?folio=${encodeURIComponent(traspaso.folio)}#traspasos`;
     try {
+      if (!navigator.clipboard?.writeText) {
+        throw new Error('Clipboard unavailable');
+      }
       await navigator.clipboard.writeText(shareUrl);
       setCopiedLink(true);
+      setShareFallbackUrl('');
       window.setTimeout(() => setCopiedLink(false), 2500);
     } catch {
       setCopiedLink(false);
+      setShareFallbackUrl(shareUrl);
     }
   };
 
@@ -132,7 +141,7 @@ export const TraspasoModal: React.FC<TraspasoModalProps> = ({
 
   const handleSubmitInquiry = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (honeypot.trim() !== '') return;
+    if (submitting || honeypot.trim() !== '') return;
     if (!visitorName.trim() || !visitorEmail.includes('@') || visitorPhone.trim().length < 8) {
       setFormError('Por favor ingresa tu nombre completo, correo válido y teléfono a 8+ dígitos.');
       return;
@@ -142,33 +151,44 @@ export const TraspasoModal: React.FC<TraspasoModalProps> = ({
       return;
     }
     setFormError('');
-    await onCreateLead({
-      name: visitorName.trim(),
-      email: visitorEmail.trim(),
-      phone: visitorPhone.trim(),
-      intent: `Traspaso · ${traspaso.giro}`,
-      source: 'Ficha de traspaso',
-      propertyId: traspaso.id,
-      propertyTitle: traspaso.title,
-      propertyFolio: traspaso.folio,
-      notes: visitorMessage.trim(),
-      assignedAdvisor: traspaso.advisor.name,
-    });
-    setSubmitted(true);
+    setSubmitting(true);
+    try {
+      await onCreateLead({
+        name: visitorName.trim(),
+        email: visitorEmail.trim(),
+        phone: visitorPhone.trim(),
+        intent: `Traspaso · ${traspaso.giro}`,
+        source: 'Ficha de traspaso',
+        propertyId: traspaso.id,
+        propertyTitle: traspaso.title,
+        propertyFolio: traspaso.folio,
+        notes: visitorMessage.trim(),
+        assignedAdvisor: traspaso.advisor.name,
+      });
+      setSubmitted(true);
+    } catch (err) {
+      setFormError(
+        err instanceof Error
+          ? err.message
+          : 'No se pudo enviar tu consulta. Por favor intenta de nuevo.'
+      );
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   const cleanWa = whatsappNumber.replace(/\D/g, '');
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-6 bg-[#161513]/75 backdrop-blur-xs"
+      className="print-dossier-overlay fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-6 bg-[#161513]/75 backdrop-blur-xs"
       role="dialog"
       aria-modal="true"
       aria-labelledby="modal-traspaso-title"
       onClick={onClose}
     >
       <div
-        className="relative w-full max-w-5xl max-h-[93vh] overflow-y-auto bg-white border border-[#E6E2E8] shadow-2xl"
+        className="print-dossier-card relative w-full max-w-5xl max-h-[93vh] overflow-y-auto bg-white border border-[#E6E2E8] shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Top Dark Editorial Bar (matching Screenshot 2) */}
@@ -237,6 +257,26 @@ export const TraspasoModal: React.FC<TraspasoModalProps> = ({
           </div>
         </div>
 
+        {shareFallbackUrl && (
+          <div className="px-4 sm:px-6 py-2.5 bg-[#F9F5F9] border-b border-[#E6E2E8] flex flex-wrap items-center gap-2 text-xs print:hidden">
+            <span className="text-[#57534E] font-medium">Copia el enlace directo:</span>
+            <input
+              type="text"
+              readOnly
+              value={shareFallbackUrl}
+              onFocus={(e) => e.currentTarget.select()}
+              className="flex-1 min-w-[200px] px-2.5 py-1 bg-white border border-[#E6E2E8] font-mono text-[11px] text-[#161513]"
+            />
+            <button
+              type="button"
+              onClick={() => setShareFallbackUrl('')}
+              className="px-2 py-1 text-[#57534E] hover:text-[#161513] cursor-pointer"
+            >
+              Cerrar
+            </button>
+          </div>
+        )}
+
         {/* Main Modal Content */}
         <div className="p-5 sm:p-8 space-y-8">
           {/* Header Metadata + Title */}
@@ -298,7 +338,7 @@ export const TraspasoModal: React.FC<TraspasoModalProps> = ({
               </div>
 
               {photos.length > 1 && (
-                <div className="flex items-center gap-2 overflow-x-auto pb-1">
+                <div className="flex items-center gap-2 overflow-x-auto pb-1 print:hidden">
                   {photos.map((url, idx) => (
                     <button
                       key={`${url.slice(0, 24)}-${idx}`}
@@ -711,10 +751,11 @@ export const TraspasoModal: React.FC<TraspasoModalProps> = ({
 
                 <button
                   type="submit"
-                  className="w-full py-3 px-4 bg-[#892B84] hover:bg-[#9E3599] text-white text-xs font-semibold transition-colors inline-flex items-center justify-center gap-2 cursor-pointer"
+                  disabled={submitting}
+                  className="w-full py-3 px-4 bg-[#892B84] hover:bg-[#9E3599] text-white text-xs font-semibold transition-colors inline-flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
                 >
                   <Send className="w-3.5 h-3.5" />
-                  <span>Enviar Consulta Confidencial</span>
+                  <span>{submitting ? 'Enviando consulta...' : 'Enviar Consulta Confidencial'}</span>
                 </button>
               </form>
             )}

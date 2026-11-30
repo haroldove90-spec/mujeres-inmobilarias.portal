@@ -18,6 +18,7 @@ import {
   Advisor,
   AppointmentStatus,
   PropertyListing,
+  TraspasoListing,
   VisitAppointment,
 } from '../../types/portal';
 import {
@@ -31,6 +32,7 @@ import {
 interface AdminAgendaProps {
   appointments: VisitAppointment[];
   properties: PropertyListing[];
+  traspasos: TraspasoListing[];
   advisors: Advisor[];
   prefillDraft?: Partial<VisitAppointment> | null;
   onClearPrefill?: () => void;
@@ -62,6 +64,7 @@ function getTodayIso(): string {
 export const AdminAgenda: React.FC<AdminAgendaProps> = ({
   appointments,
   properties,
+  traspasos,
   advisors,
   prefillDraft,
   onClearPrefill,
@@ -82,6 +85,7 @@ export const AdminAgenda: React.FC<AdminAgendaProps> = ({
       : 'unsupported'
   );
   const [alertNotice, setAlertNotice] = useState('');
+  const [agendaError, setAgendaError] = useState('');
 
   // Modal editor state
   const [modalOpen, setModalOpen] = useState(false);
@@ -91,6 +95,7 @@ export const AdminAgenda: React.FC<AdminAgendaProps> = ({
   const [clientPhone, setClientPhone] = useState('');
   const [clientEmail, setClientEmail] = useState('');
   const [propertyId, setPropertyId] = useState('');
+  const [itemType, setItemType] = useState<'property' | 'traspaso' | 'general'>('general');
   const [advisorName, setAdvisorName] = useState('');
   const [date, setDate] = useState(todayIso);
   const [startTime, setStartTime] = useState('11:00');
@@ -106,12 +111,22 @@ export const AdminAgenda: React.FC<AdminAgendaProps> = ({
   // Handle prefill from Leads CRM ("Agendar visita en calendario")
   useEffect(() => {
     if (!prefillDraft) return;
+    const prefillId = prefillDraft.propertyId ?? '';
+    const inferredType: 'property' | 'traspaso' | 'general' =
+      prefillDraft.itemType ??
+      (prefillId
+        ? traspasos.some((t) => t.id === prefillId)
+          ? 'traspaso'
+          : 'property'
+        : 'general');
+
     setEditingId(null);
     setTitle(prefillDraft.title ?? 'Visita a propiedad');
     setClientName(prefillDraft.clientName ?? '');
     setClientPhone(prefillDraft.clientPhone ?? '');
     setClientEmail(prefillDraft.clientEmail ?? '');
-    setPropertyId(prefillDraft.propertyId ?? '');
+    setPropertyId(prefillId);
+    setItemType(inferredType);
     setAdvisorName(prefillDraft.advisorName || advisors[0]?.name || '');
     setDate(prefillDraft.date || todayIso);
     setStartTime(prefillDraft.startTime || '11:00');
@@ -124,7 +139,7 @@ export const AdminAgenda: React.FC<AdminAgendaProps> = ({
     setFormError('');
     setModalOpen(true);
     onClearPrefill?.();
-  }, [prefillDraft, advisors, todayIso, onClearPrefill]);
+  }, [prefillDraft, advisors, traspasos, todayIso, onClearPrefill]);
 
   // Browser notification scheduler while admin agenda is open
   useEffect(() => {
@@ -279,6 +294,7 @@ export const AdminAgenda: React.FC<AdminAgendaProps> = ({
     setClientPhone('');
     setClientEmail('');
     setPropertyId('');
+    setItemType('general');
     setAdvisorName(advisors[0]?.name ?? '');
     setDate(targetDate || selectedDate || todayIso);
     setStartTime('11:00');
@@ -293,12 +309,21 @@ export const AdminAgenda: React.FC<AdminAgendaProps> = ({
   };
 
   const openEditModal = (apt: VisitAppointment) => {
+    const inferredType: 'property' | 'traspaso' | 'general' =
+      apt.itemType ??
+      (apt.propertyId
+        ? traspasos.some((t) => t.id === apt.propertyId)
+          ? 'traspaso'
+          : 'property'
+        : 'general');
+
     setEditingId(apt.id);
     setTitle(apt.title);
     setClientName(apt.clientName);
     setClientPhone(apt.clientPhone);
     setClientEmail(apt.clientEmail);
     setPropertyId(apt.propertyId ?? '');
+    setItemType(inferredType);
     setAdvisorName(apt.advisorName);
     setDate(apt.date);
     setStartTime(apt.startTime);
@@ -312,18 +337,50 @@ export const AdminAgenda: React.FC<AdminAgendaProps> = ({
     setModalOpen(true);
   };
 
-  const handlePropertySelect = (selectedPropId: string) => {
-    setPropertyId(selectedPropId);
-    const found = properties.find((p) => p.id === selectedPropId);
-    if (!found) return;
-    if (!title.trim()) {
-      setTitle(`Visita · ${found.title}`);
+  const handleListingSelect = (encodedValue: string) => {
+    if (!encodedValue) {
+      setPropertyId('');
+      setItemType('general');
+      return;
     }
-    if (!location.trim()) {
-      setLocation(`${found.zone}, ${found.state}`);
+
+    if (encodedValue.startsWith('trasp:')) {
+      const id = encodedValue.slice(6);
+      setPropertyId(id);
+      setItemType('traspaso');
+      const found = traspasos.find((t) => t.id === id);
+      if (!found) return;
+      if (!title.trim()) {
+        setTitle(`Visita · ${found.title}`);
+      }
+      if (!location.trim()) {
+        setLocation(
+          found.confidentialLocation
+            ? `Ubicación confidencial · ${found.state}`
+            : `${found.zone}, ${found.state}`
+        );
+      }
+      if (!advisorName && found.advisor.name) {
+        setAdvisorName(found.advisor.name);
+      }
+      return;
     }
-    if (!advisorName && found.advisor.name) {
-      setAdvisorName(found.advisor.name);
+
+    if (encodedValue.startsWith('prop:')) {
+      const id = encodedValue.slice(5);
+      setPropertyId(id);
+      setItemType('property');
+      const found = properties.find((p) => p.id === id);
+      if (!found) return;
+      if (!title.trim()) {
+        setTitle(`Visita · ${found.title}`);
+      }
+      if (!location.trim()) {
+        setLocation(`${found.zone}, ${found.state}`);
+      }
+      if (!advisorName && found.advisor.name) {
+        setAdvisorName(found.advisor.name);
+      }
     }
   };
 
@@ -334,34 +391,53 @@ export const AdminAgenda: React.FC<AdminAgendaProps> = ({
       return;
     }
     setFormError('');
+    setAgendaError('');
     setSaving(true);
-    const linkedProp = properties.find((p) => p.id === propertyId);
+    const linkedProp =
+      itemType === 'property' ? properties.find((p) => p.id === propertyId) : undefined;
+    const linkedTrasp =
+      itemType === 'traspaso' ? traspasos.find((t) => t.id === propertyId) : undefined;
     const existing = editingId ? appointments.find((a) => a.id === editingId) : undefined;
 
-    await onSaveAppointment({
-      id: editingId ?? `apt-${Date.now()}`,
-      title: title.trim(),
-      clientName: clientName.trim(),
-      clientPhone: clientPhone.trim(),
-      clientEmail: clientEmail.trim(),
-      propertyId: linkedProp?.id,
-      propertyTitle: linkedProp?.title ?? existing?.propertyTitle,
-      propertyFolio: linkedProp?.folio ?? existing?.propertyFolio,
-      advisorName: advisorName.trim(),
-      date,
-      startTime,
-      durationMinutes: Number(durationMinutes) || 60,
-      location: location.trim(),
-      notes: notes.trim(),
-      status,
-      reminderMinutes: Number(reminderMinutes) || 60,
-      leadId,
-      createdAt: existing?.createdAt ?? new Date().toISOString(),
-    });
-    setSaving(false);
-    setSelectedDate(date);
-    setModalOpen(false);
+    try {
+      await onSaveAppointment({
+        id: editingId ?? `apt-${Date.now()}`,
+        title: title.trim(),
+        clientName: clientName.trim(),
+        clientPhone: clientPhone.trim(),
+        clientEmail: clientEmail.trim(),
+        propertyId: linkedProp?.id ?? linkedTrasp?.id,
+        propertyTitle: linkedProp?.title ?? linkedTrasp?.title ?? existing?.propertyTitle,
+        propertyFolio: linkedProp?.folio ?? linkedTrasp?.folio ?? existing?.propertyFolio,
+        itemType: linkedTrasp ? 'traspaso' : linkedProp ? 'property' : 'general',
+        advisorName: advisorName.trim(),
+        date,
+        startTime,
+        durationMinutes: Number(durationMinutes) || 60,
+        location: location.trim(),
+        notes: notes.trim(),
+        status,
+        reminderMinutes: Number(reminderMinutes) || 60,
+        leadId,
+        createdAt: existing?.createdAt ?? new Date().toISOString(),
+      });
+      setSelectedDate(date);
+      setModalOpen(false);
+    } catch (err) {
+      setFormError(
+        err instanceof Error ? err.message : 'No se pudo guardar la cita en la agenda.'
+      );
+    } finally {
+      setSaving(false);
+    }
   };
+
+  const selectedListingValue =
+    propertyId && itemType === 'traspaso'
+      ? `trasp:${propertyId}`
+      : propertyId && itemType === 'property'
+      ? `prop:${propertyId}`
+      : '';
 
   return (
     <div className="space-y-6">
@@ -424,6 +500,19 @@ export const AdminAgenda: React.FC<AdminAgendaProps> = ({
             type="button"
             onClick={() => setAlertNotice('')}
             className="text-[#57534E] hover:text-[#161513] cursor-pointer"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
+      {agendaError && (
+        <div className="bg-[#FEF2F2] border border-[#FECACA] px-4 py-2.5 text-xs text-[#B91C1C] flex items-center justify-between gap-3">
+          <span>{agendaError}</span>
+          <button
+            type="button"
+            onClick={() => setAgendaError('')}
+            className="text-[#B91C1C] hover:opacity-75 cursor-pointer"
           >
             <X className="w-3.5 h-3.5" />
           </button>
@@ -667,6 +756,14 @@ export const AdminAgenda: React.FC<AdminAgendaProps> = ({
                           <Clock className="w-3 h-3" />
                           {apt.startTime} ({apt.durationMinutes} min)
                         </span>
+                        {apt.propertyFolio && (
+                          <>
+                            <span>·</span>
+                            <span className="text-[#57534E]">
+                              {apt.itemType === 'traspaso' ? 'Traspaso' : 'Inmueble'} {apt.propertyFolio}
+                            </span>
+                          </>
+                        )}
                       </div>
                       <h4 className="mt-1 text-sm font-semibold text-[#161513]">{apt.title}</h4>
                       <p className="text-xs text-[#57534E] mt-0.5">
@@ -684,12 +781,21 @@ export const AdminAgenda: React.FC<AdminAgendaProps> = ({
                     <select
                       aria-label={`Estatus de ${apt.title}`}
                       value={apt.status}
-                      onChange={(e) =>
-                        onSaveAppointment({
-                          ...apt,
-                          status: e.target.value as AppointmentStatus,
-                        })
-                      }
+                      onChange={async (e) => {
+                        setAgendaError('');
+                        try {
+                          await onSaveAppointment({
+                            ...apt,
+                            status: e.target.value as AppointmentStatus,
+                          });
+                        } catch (err) {
+                          setAgendaError(
+                            err instanceof Error
+                              ? err.message
+                              : 'No se pudo actualizar el estatus de la cita.'
+                          );
+                        }
+                      }}
                       className="px-2 py-1 text-[11px] border border-[#E6E2E8] bg-white text-[#161513] focus:outline-none focus:border-[#892B84]"
                     >
                       {STATUS_OPTIONS.map((st) => (
@@ -742,8 +848,17 @@ export const AdminAgenda: React.FC<AdminAgendaProps> = ({
                         <button
                           type="button"
                           onClick={async () => {
-                            await onDeleteAppointment(apt.id);
-                            setConfirmDeleteId(null);
+                            setAgendaError('');
+                            try {
+                              await onDeleteAppointment(apt.id);
+                              setConfirmDeleteId(null);
+                            } catch (err) {
+                              setAgendaError(
+                                err instanceof Error
+                                  ? err.message
+                                  : 'No se pudo eliminar la cita.'
+                              );
+                            }
                           }}
                           className="px-2 py-1 bg-[#DC2626] text-white text-[11px] font-semibold cursor-pointer"
                         >
@@ -827,19 +942,32 @@ export const AdminAgenda: React.FC<AdminAgendaProps> = ({
             <form onSubmit={handleSaveForm} className="p-6 space-y-4">
               <div>
                 <label className="block text-xs text-[#57534E] mb-1">
-                  Inmueble relacionado (opcional)
+                  Inmueble o traspaso relacionado (opcional)
                 </label>
                 <select
-                  value={propertyId}
-                  onChange={(e) => handlePropertySelect(e.target.value)}
+                  value={selectedListingValue}
+                  onChange={(e) => handleListingSelect(e.target.value)}
                   className="w-full px-3 py-2 text-sm bg-[#F9F8FA] border border-[#E6E2E8] focus:outline-none focus:border-[#892B84]"
                 >
-                  <option value="">Visita general o sin inmueble específico</option>
-                  {properties.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.folio} · {p.title}
-                    </option>
-                  ))}
+                  <option value="">Visita general o sin folio específico</option>
+                  {properties.length > 0 && (
+                    <optgroup label="Inmuebles">
+                      {properties.map((p) => (
+                        <option key={p.id} value={`prop:${p.id}`}>
+                          {p.folio} · {p.title}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                  {traspasos.length > 0 && (
+                    <optgroup label="Traspasos Comerciales">
+                      {traspasos.map((t) => (
+                        <option key={t.id} value={`trasp:${t.id}`}>
+                          {t.folio} · {t.title}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
                 </select>
               </div>
 

@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Check, MessageCircle, Plus, RotateCcw, Trash2, Upload } from 'lucide-react';
 import { SiteContent } from '../../types/portal';
 import { buildWhatsAppHref } from '../WhatsAppButton';
-import { compressImageFile } from '../../lib/imageUtils';
+import { compressImageFile, sanitizeImageUrl } from '../../lib/imageUtils';
 
 interface AdminCmsEditorProps {
   content: SiteContent;
@@ -32,14 +32,28 @@ export const AdminCmsEditor: React.FC<AdminCmsEditorProps> = ({
     e.preventDefault();
     setSaveError('');
     setSavedNotice(false);
+    const cleanHero = sanitizeImageUrl(draft.heroImage);
+    if (draft.heroImage.trim() && !cleanHero) {
+      setSaveError(
+        'La URL de imagen principal de portada no es válida (usa https:// o sube un archivo).'
+      );
+      return;
+    }
     setSaving(true);
     try {
+      const heroToUse = cleanHero || content.heroImage;
       const nextGallery =
         draft.heroGallery && draft.heroGallery.length > 0
-          ? [draft.heroImage, ...draft.heroGallery.filter((u) => u && u !== draft.heroImage)]
-          : [draft.heroImage];
+          ? [
+              heroToUse,
+              ...draft.heroGallery
+                .map((u) => sanitizeImageUrl(u))
+                .filter((u) => u && u !== heroToUse),
+            ]
+          : [heroToUse];
       await onSave({
         ...draft,
+        heroImage: heroToUse,
         heroGallery: nextGallery.filter(Boolean),
       });
       setSavedNotice(true);
@@ -117,8 +131,20 @@ export const AdminCmsEditor: React.FC<AdminCmsEditorProps> = ({
               <button
                 type="button"
                 onClick={async () => {
-                  await onResetDefaults();
-                  setConfirmReset(false);
+                  setSaveError('');
+                  try {
+                    await onResetDefaults();
+                    setConfirmReset(false);
+                    setSavedNotice(true);
+                    window.setTimeout(() => setSavedNotice(false), 3000);
+                  } catch (err) {
+                    setSaveError(
+                      err instanceof Error
+                        ? err.message
+                        : 'No se pudieron restaurar los textos iniciales en Supabase.'
+                    );
+                    setConfirmReset(false);
+                  }
                 }}
                 className="px-2.5 py-1.5 bg-[#DC2626] text-white text-xs font-semibold cursor-pointer"
               >

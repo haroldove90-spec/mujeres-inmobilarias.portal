@@ -29,6 +29,7 @@ export interface VisitAppointment {
   propertyId?: string;
   propertyTitle?: string;
   propertyFolio?: string;
+  itemType?: 'property' | 'traspaso' | 'general';
   advisorName: string;
   date: string;
   startTime: string;

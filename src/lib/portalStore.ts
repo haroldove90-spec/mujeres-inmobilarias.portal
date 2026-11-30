@@ -134,6 +134,10 @@ function toSupabaseProperty(item: PropertyListing) {
 }
 
 function mapSupabaseAppointment(r: Record<string, unknown>): VisitAppointment {
+  const rawType = String(r.item_type ?? 'property');
+  const itemType: VisitAppointment['itemType'] =
+    rawType === 'traspaso' || rawType === 'general' ? rawType : 'property';
+
   return {
     id: String(r.id),
     title: String(r.title ?? ''),
@@ -143,6 +147,7 @@ function mapSupabaseAppointment(r: Record<string, unknown>): VisitAppointment {
     propertyId: r.property_id ? String(r.property_id) : undefined,
     propertyTitle: r.property_title ? String(r.property_title) : undefined,
     propertyFolio: r.property_folio ? String(r.property_folio) : undefined,
+    itemType,
     advisorName: String(r.advisor_name ?? ''),
     date: String(r.visit_date ?? ''),
     startTime: String(r.start_time ?? '10:00'),
@@ -166,6 +171,7 @@ function toSupabaseAppointment(item: VisitAppointment) {
     property_id: item.propertyId ?? '',
     property_title: item.propertyTitle ?? '',
     property_folio: item.propertyFolio ?? '',
+    item_type: item.itemType ?? (item.propertyId ? 'property' : 'general'),
     advisor_name: item.advisorName,
     visit_date: item.date,
     start_time: item.startTime,
@@ -436,6 +442,34 @@ export async function updateAdminProfile(
   };
 }
 
+export async function changeAdminPassword(
+  session: AdminSession,
+  currentPassword: string,
+  newPassword: string
+): Promise<void> {
+  if (!isSupabaseConfigured || !supabase) {
+    throw new Error('Supabase no está configurado para cambiar la contraseña.');
+  }
+  if (!session.token) {
+    throw new Error('Tu sesión administrativa expiró. Vuelve a iniciar sesión.');
+  }
+
+  const { data, error } = await supabase.rpc('admin_change_own_password', {
+    p_token: session.token,
+    p_current_password: currentPassword,
+    p_new_password: newPassword,
+  });
+
+  if (error) {
+    throw formatSupabaseError(error, 'actualizar tu contraseña');
+  }
+
+  const res = data as { ok?: boolean; error?: string } | null;
+  if (!res?.ok) {
+    throw new Error(res?.error ?? 'No se pudo actualizar la contraseña.');
+  }
+}
+
 export async function registerClientAccount(payload: {
   fullName: string;
   email: string;
@@ -642,11 +676,11 @@ export async function loadPortalData(adminToken?: string): Promise<{
 
     const leadsPromise = adminToken
       ? supabase.rpc('admin_list_leads', { p_token: adminToken })
-      : Promise.resolve({ data: null });
+      : Promise.resolve({ data: null, error: null });
 
     const aptPromise = adminToken
       ? supabase.rpc('admin_list_appointments', { p_token: adminToken })
-      : Promise.resolve({ data: null });
+      : Promise.resolve({ data: null, error: null });
 
     const cmsPromise = supabase
       .from('site_content')
@@ -663,33 +697,63 @@ export async function loadPortalData(adminToken?: string): Promise<{
       aptPromise,
     ]);
 
+    const nextProperties =
+      !propsRes.error && Array.isArray(propsRes.data)
+        ? propsRes.data.map((row) => mapSupabaseProperty(row as Record<string, unknown>))
+        : localProps;
+    if (!propsRes.error && Array.isArray(propsRes.data)) {
+      writeLocal(KEYS.properties, nextProperties);
+    }
+
+    const nextTraspasos =
+      !traspasosRes.error && Array.isArray(traspasosRes.data)
+        ? traspasosRes.data.map((row) => mapSupabaseTraspaso(row as Record<string, unknown>))
+        : localTraspasos;
+    if (!traspasosRes.error && Array.isArray(traspasosRes.data)) {
+      writeLocal(KEYS.traspasos, nextTraspasos);
+    }
+
+    const nextAdvisors =
+      !advRes.error && Array.isArray(advRes.data)
+        ? advRes.data.map((row) => mapSupabaseAdvisor(row as Record<string, unknown>))
+        : localAdvisors;
+    if (!advRes.error && Array.isArray(advRes.data)) {
+      writeLocal(KEYS.advisors, nextAdvisors);
+    }
+
+    const nextLeads = adminToken
+      ? !leadsRes.error && Array.isArray(leadsRes.data)
+        ? leadsRes.data.map((row) => mapSupabaseLead(row as Record<string, unknown>))
+        : localLeads
+      : [];
+    if (adminToken && !leadsRes.error && Array.isArray(leadsRes.data)) {
+      writeLocal(KEYS.leads, nextLeads);
+    }
+
+    const nextContent =
+      !cmsRes.error && cmsRes.data && cmsRes.data.content
+        ? mergeSiteContent(cmsRes.data.content as Partial<SiteContent>)
+        : localContent;
+    if (!cmsRes.error && cmsRes.data && cmsRes.data.content) {
+      writeLocal(KEYS.siteContent, nextContent);
+    }
+
+    const nextAppointments = adminToken
+      ? !aptRes.error && Array.isArray(aptRes.data)
+        ? aptRes.data.map((row) => mapSupabaseAppointment(row as Record<string, unknown>))
+        : localAppointments
+      : [];
+    if (adminToken && !aptRes.error && Array.isArray(aptRes.data)) {
+      writeLocal(KEYS.appointments, nextAppointments);
+    }
+
     return {
-      properties:
-        Array.isArray(propsRes.data) && propsRes.data.length > 0
-          ? propsRes.data.map((row) => mapSupabaseProperty(row as Record<string, unknown>))
-          : localProps,
-      traspasos:
-        Array.isArray(traspasosRes.data) && traspasosRes.data.length > 0
-          ? traspasosRes.data.map((row) => mapSupabaseTraspaso(row as Record<string, unknown>))
-          : localTraspasos,
-      advisors:
-        Array.isArray(advRes.data) && advRes.data.length > 0
-          ? advRes.data.map((row) => mapSupabaseAdvisor(row as Record<string, unknown>))
-          : localAdvisors,
-      leads:
-        Array.isArray(leadsRes.data) && leadsRes.data.length > 0
-          ? leadsRes.data.map((row) => mapSupabaseLead(row as Record<string, unknown>))
-          : adminToken
-          ? []
-          : localLeads,
-      siteContent:
-        cmsRes.data && cmsRes.data.content
-          ? mergeSiteContent(cmsRes.data.content as Partial<SiteContent>)
-          : localContent,
-      appointments:
-        Array.isArray(aptRes.data) && aptRes.data.length > 0
-          ? aptRes.data.map((row) => mapSupabaseAppointment(row as Record<string, unknown>))
-          : localAppointments,
+      properties: nextProperties,
+      traspasos: nextTraspasos,
+      advisors: nextAdvisors,
+      leads: nextLeads,
+      siteContent: nextContent,
+      appointments: nextAppointments,
     };
   } catch {
     return {
@@ -845,33 +909,50 @@ export async function createLead(
   lead: Omit<LeadRecord, 'id' | 'createdAt' | 'status' | 'internalNotes'>,
   currentList: LeadRecord[]
 ): Promise<LeadRecord[]> {
+  let realId = `lead-${Date.now()}`;
+  let realCreatedAt = new Date().toISOString();
+
+  if (isSupabaseConfigured && supabase) {
+    const { data, error } = await supabase.rpc('submit_public_lead', {
+      p_item: {
+        name: lead.name,
+        email: lead.email,
+        phone: lead.phone,
+        intent: lead.intent,
+        source: lead.source,
+        property_id: lead.propertyId ?? null,
+        property_title: lead.propertyTitle ?? null,
+        property_folio: lead.propertyFolio ?? null,
+        preferred_date: lead.preferredDate ?? null,
+        notes: lead.notes,
+        assigned_advisor: lead.assignedAdvisor,
+      },
+    });
+
+    if (error) {
+      throw formatSupabaseError(error, 'enviar tu solicitud');
+    }
+
+    const res = data as { ok?: boolean; error?: string; id?: string; created_at?: string } | null;
+    if (!res?.ok || !res.id) {
+      throw new Error(res?.error ?? 'No se pudo registrar tu solicitud en el sistema.');
+    }
+
+    realId = String(res.id);
+    if (res.created_at) {
+      realCreatedAt = String(res.created_at);
+    }
+  }
+
   const newLead: LeadRecord = {
     ...lead,
-    id: `lead-${Date.now()}`,
+    id: realId,
     status: 'Nuevo',
     internalNotes: '',
-    createdAt: new Date().toISOString(),
+    createdAt: realCreatedAt,
   };
   const next = [newLead, ...currentList];
   writeLocal(KEYS.leads, next);
-
-  if (isSupabaseConfigured && supabase) {
-    await supabase.from('leads').insert({
-      name: newLead.name,
-      email: newLead.email,
-      phone: newLead.phone,
-      intent: newLead.intent,
-      source: newLead.source,
-      property_id: newLead.propertyId ?? null,
-      property_title: newLead.propertyTitle ?? null,
-      property_folio: newLead.propertyFolio ?? null,
-      preferred_date: newLead.preferredDate ?? null,
-      notes: newLead.notes,
-      internal_notes: newLead.internalNotes,
-      assigned_advisor: newLead.assignedAdvisor,
-      status: newLead.status,
-    });
-  }
   return next;
 }
 
@@ -959,6 +1040,11 @@ export async function removeAppointment(
   const next = currentList.filter((a) => a.id !== id);
   writeLocal(KEYS.appointments, next);
   return next;
+}
+
+export async function resetSiteContentDefaults(adminToken?: string): Promise<SiteContent> {
+  await saveSiteContent(DEFAULT_SITE_CONTENT, adminToken);
+  return DEFAULT_SITE_CONTENT;
 }
 
 export async function resetAllPortalData(): Promise<{
