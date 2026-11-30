@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { X, Check, Building2 } from 'lucide-react';
+import { X, Check, Building2, Share2, Printer } from 'lucide-react';
 import { ClientSession, LeadRecord, PropertyListing } from '../types/portal';
 import { formatMxn } from '../data/properties';
 import { buildWhatsAppHref } from './WhatsAppButton';
@@ -29,6 +29,8 @@ export const PropertyModal: React.FC<PropertyModalProps> = ({
   const [visitorEmail, setVisitorEmail] = useState('');
   const [visitorPhone, setVisitorPhone] = useState('');
   const [preferredDate, setPreferredDate] = useState('');
+  const [honeypot, setHoneypot] = useState('');
+  const [copiedLink, setCopiedLink] = useState(false);
   const [submitted, setSubmitted] = useState(false);
   const [formError, setFormError] = useState('');
 
@@ -41,6 +43,8 @@ export const PropertyModal: React.FC<PropertyModalProps> = ({
     setVisitorEmail(clientSession?.email ?? '');
     setVisitorPhone(clientSession?.whatsapp ?? '');
     setPreferredDate('');
+    setHoneypot('');
+    setCopiedLink(false);
   }, [property?.id, clientSession]);
 
   useEffect(() => {
@@ -60,6 +64,7 @@ export const PropertyModal: React.FC<PropertyModalProps> = ({
 
   const handleTourRequest = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (honeypot.trim() !== '') return;
     if (!visitorName.trim() || !visitorEmail.includes('@') || visitorPhone.trim().length < 8) {
       setFormError('Por favor ingresa tu nombre, correo válido y teléfono a 8+ dígitos.');
       return;
@@ -108,14 +113,45 @@ export const PropertyModal: React.FC<PropertyModalProps> = ({
               </>
             )}
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Cerrar ficha técnica"
-            className="w-9 h-9 shrink-0 inline-flex items-center justify-center border border-[#E6E2E8] bg-white text-[#161513] hover:border-[#892B84] hover:text-[#892B84] transition-colors cursor-pointer"
-          >
-            <X className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={async () => {
+                const shareUrl = `${window.location.origin}/?folio=${encodeURIComponent(property.folio)}#inmuebles`;
+                try {
+                  await navigator.clipboard.writeText(shareUrl);
+                } catch {
+                  // clipboard unavailable in restricted context
+                }
+                setCopiedLink(true);
+                window.setTimeout(() => setCopiedLink(false), 2400);
+              }}
+              aria-label="Copiar enlace de la propiedad"
+              title="Compartir enlace directo"
+              className="h-9 px-2.5 inline-flex items-center gap-1.5 border border-[#E6E2E8] bg-white text-xs font-medium text-[#161513] hover:border-[#892B84] hover:text-[#892B84] transition-colors cursor-pointer"
+            >
+              {copiedLink ? <Check className="w-3.5 h-3.5 text-[#16A34A]" /> : <Share2 className="w-3.5 h-3.5" />}
+              <span className="hidden sm:inline">{copiedLink ? 'Enlace copiado' : 'Compartir'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => window.print()}
+              aria-label="Imprimir ficha en PDF"
+              title="Imprimir / Guardar PDF"
+              className="h-9 px-2.5 inline-flex items-center gap-1.5 border border-[#E6E2E8] bg-white text-xs font-medium text-[#161513] hover:border-[#892B84] hover:text-[#892B84] transition-colors cursor-pointer"
+            >
+              <Printer className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">PDF</span>
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Cerrar ficha técnica"
+              className="w-9 h-9 shrink-0 inline-flex items-center justify-center border border-[#E6E2E8] bg-white text-[#161513] hover:border-[#892B84] hover:text-[#892B84] transition-colors cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
         </div>
 
         {/* Media header */}
@@ -326,6 +362,17 @@ export const PropertyModal: React.FC<PropertyModalProps> = ({
                     />
                   </div>
                 </div>
+                <div className="hidden" aria-hidden="true">
+                  <label htmlFor="prop-company-hp">Empresa</label>
+                  <input
+                    id="prop-company-hp"
+                    type="text"
+                    tabIndex={-1}
+                    autoComplete="off"
+                    value={honeypot}
+                    onChange={(e) => setHoneypot(e.target.value)}
+                  />
+                </div>
                 {formError && <p className="text-xs text-[#9A3412]">{formError}</p>}
                 <button
                   type="submit"
@@ -333,6 +380,9 @@ export const PropertyModal: React.FC<PropertyModalProps> = ({
                 >
                   Solicitar visita y dossier
                 </button>
+                <p className="text-[10px] leading-relaxed text-[#57534E]">
+                  Datos protegidos conforme a la LFPDPPP. Atención confidencial sin compromiso.
+                </p>
               </form>
             )}
 

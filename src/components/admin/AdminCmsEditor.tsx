@@ -90,7 +90,7 @@ export const AdminCmsEditor: React.FC<AdminCmsEditorProps> = ({
               { id: 'portada', label: 'Portada e Imagen' },
               { id: 'secciones', label: 'Secciones y Botones' },
               { id: 'nosotras', label: 'Nosotras y Viñetas' },
-              { id: 'servicios', label: 'Servicios e Inmuebles' },
+              { id: 'servicios', label: 'Servicios, Inmuebles y Traspasos' },
               { id: 'contacto', label: 'Contacto y Datos' },
               { id: 'whatsapp', label: 'Botón WhatsApp' },
             ] as { id: CmsTab; label: string }[]
@@ -395,6 +395,11 @@ export const AdminCmsEditor: React.FC<AdminCmsEditorProps> = ({
                     key: 'inmuebles',
                     label: 'Sección Inmuebles',
                     desc: 'Catálogo público de propiedades con filtros.',
+                  },
+                  {
+                    key: 'traspasos',
+                    label: 'Sección Traspasos',
+                    desc: 'Catálogo independiente de traspasos comerciales con filtros avanzados.',
                   },
                   {
                     key: 'contacto',
@@ -758,7 +763,7 @@ export const AdminCmsEditor: React.FC<AdminCmsEditorProps> = ({
         <div className="space-y-6">
           <div className="bg-white border border-[#E6E2E8] p-5 sm:p-6 space-y-4">
             <h3 className="font-sans text-sm font-semibold text-[#161513]">
-              Encabezados de Servicios e Inmuebles
+              Encabezados de Servicios, Inmuebles y Traspasos
             </h3>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <div>
@@ -805,6 +810,35 @@ export const AdminCmsEditor: React.FC<AdminCmsEditorProps> = ({
                   type="text"
                   value={draft.inmueblesHeading}
                   onChange={(e) => setDraft({ ...draft, inmueblesHeading: e.target.value })}
+                  className="w-full px-3 py-2 text-sm bg-[#F9F8FA] border border-[#E6E2E8]"
+                />
+              </div>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-3 border-t border-[#E6E2E8]">
+              <div>
+                <label className="block text-xs text-[#57534E] mb-1">Etiqueta Traspasos</label>
+                <input
+                  type="text"
+                  value={draft.traspasosKicker}
+                  onChange={(e) => setDraft({ ...draft, traspasosKicker: e.target.value })}
+                  className="w-full px-3 py-2 text-sm bg-[#F9F8FA] border border-[#E6E2E8]"
+                />
+              </div>
+              <div>
+                <label className="block text-xs text-[#57534E] mb-1">Titular Traspasos</label>
+                <input
+                  type="text"
+                  value={draft.traspasosHeading}
+                  onChange={(e) => setDraft({ ...draft, traspasosHeading: e.target.value })}
+                  className="w-full px-3 py-2 text-sm bg-[#F9F8FA] border border-[#E6E2E8]"
+                />
+              </div>
+              <div>
+                <label className="block text-xs text-[#57534E] mb-1">Subtítulo Traspasos</label>
+                <input
+                  type="text"
+                  value={draft.traspasosSubtitle}
+                  onChange={(e) => setDraft({ ...draft, traspasosSubtitle: e.target.value })}
                   className="w-full px-3 py-2 text-sm bg-[#F9F8FA] border border-[#E6E2E8]"
                 />
               </div>

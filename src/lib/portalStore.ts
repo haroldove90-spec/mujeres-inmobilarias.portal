@@ -4,6 +4,7 @@ import {
   DEFAULT_LEADS,
   DEFAULT_PROPERTIES,
   DEFAULT_SITE_CONTENT,
+  DEFAULT_TRASPASOS,
 } from '../data/properties';
 import {
   AdminRole,
@@ -14,12 +15,14 @@ import {
   LeadRecord,
   PropertyListing,
   SiteContent,
+  TraspasoListing,
   VisitAppointment,
 } from '../types/portal';
 import { isSupabaseConfigured, supabase } from './supabase';
 
 const KEYS = {
   properties: 'mia_portal_properties_v1',
+  traspasos: 'mia_portal_traspasos_v1',
   advisors: 'mia_portal_advisors_v1',
   leads: 'mia_portal_leads_v1',
   siteContent: 'mia_portal_site_content_v1',
@@ -202,6 +205,105 @@ function toSupabaseAdvisor(item: Advisor) {
     bio: item.bio ?? '',
     avatar_url: item.avatarUrl ?? '',
     active: item.active,
+  };
+}
+
+function mapSupabaseTraspaso(row: Record<string, unknown>): TraspasoListing {
+  return {
+    id: String(row.id),
+    folio: String(row.folio),
+    title: String(row.title),
+    giro: String(row.giro ?? ''),
+    state: String(row.state ?? ''),
+    zone: String(row.zone ?? ''),
+    confidentialLocation: Boolean(row.confidential_location),
+    status: (row.status as TraspasoListing['status']) ?? 'Disponible',
+    featured: Boolean(row.featured),
+    verified: row.verified !== false,
+    urgent: Boolean(row.urgent),
+    documentVerified: row.document_verified !== false,
+    priceMxn: Number(row.price_mxn ?? 0),
+    monthlyRentMxn: Number(row.monthly_rent_mxn ?? 0),
+    monthlySalesMxn: Number(row.monthly_sales_mxn ?? 0),
+    monthlyNetProfitMxn: Number(row.monthly_net_profit_mxn ?? 0),
+    areaM2: Number(row.area_m2 ?? 0),
+    paybackMonths: Number(row.payback_months ?? 0),
+    includesInventorySummary: String(row.includes_inventory_summary ?? ''),
+    employeesCount: Number(row.employees_count ?? 0),
+    businessAgeYears: Number(row.business_age_years ?? 0),
+    operatingStatus:
+      (row.operating_status as TraspasoListing['operatingStatus']) ?? 'En operación activa',
+    leaseRemainingYears: Number(row.lease_remaining_years ?? 0),
+    leaseRenewalGuaranteed: row.lease_renewal_guaranteed !== false,
+    securityDepositMonths: Number(row.security_deposit_months ?? 2),
+    guaranteeRequirement: String(row.guarantee_requirement ?? ''),
+    alcoholLicense: String(row.alcohol_license ?? 'No requerida / No'),
+    trademarkImpi: String(row.trademark_impi ?? ''),
+    companyRfcClean: String(row.company_rfc_clean ?? ''),
+    sanitaryNotice: String(row.sanitary_notice ?? ''),
+    description: String(row.description ?? ''),
+    transferReason: String(row.transfer_reason ?? ''),
+    inventoryItems: Array.isArray(row.inventory_items) ? (row.inventory_items as string[]) : [],
+    image: String(row.image ?? ''),
+    gallery: Array.isArray(row.gallery) ? (row.gallery as string[]) : [],
+    advisorId: String(row.advisor_id ?? ''),
+    advisor: {
+      name: String(row.advisor_name ?? ''),
+      role: String(row.advisor_role ?? ''),
+      license: String(row.advisor_license ?? ''),
+    },
+    sellerLabel: String(row.seller_label ?? ''),
+    viewsCount: Number(row.views_count ?? 0),
+    publishedAt: String(row.published_at ?? new Date().toISOString().slice(0, 10)),
+    updatedAt: String(row.updated_at ?? new Date().toISOString()),
+  };
+}
+
+function toSupabaseTraspaso(item: TraspasoListing) {
+  return {
+    id: item.id,
+    folio: item.folio,
+    title: item.title,
+    giro: item.giro,
+    state: item.state,
+    zone: item.zone,
+    confidential_location: item.confidentialLocation,
+    status: item.status,
+    featured: item.featured,
+    verified: item.verified,
+    urgent: item.urgent,
+    document_verified: item.documentVerified,
+    price_mxn: item.priceMxn,
+    monthly_rent_mxn: item.monthlyRentMxn,
+    monthly_sales_mxn: item.monthlySalesMxn,
+    monthly_net_profit_mxn: item.monthlyNetProfitMxn,
+    area_m2: item.areaM2,
+    payback_months: item.paybackMonths,
+    includes_inventory_summary: item.includesInventorySummary,
+    employees_count: item.employeesCount,
+    business_age_years: item.businessAgeYears,
+    operating_status: item.operatingStatus,
+    lease_remaining_years: item.leaseRemainingYears,
+    lease_renewal_guaranteed: item.leaseRenewalGuaranteed,
+    security_deposit_months: item.securityDepositMonths,
+    guarantee_requirement: item.guaranteeRequirement,
+    alcohol_license: item.alcoholLicense,
+    trademark_impi: item.trademarkImpi,
+    company_rfc_clean: item.companyRfcClean,
+    sanitary_notice: item.sanitaryNotice,
+    description: item.description,
+    transfer_reason: item.transferReason,
+    inventory_items: item.inventoryItems,
+    image: item.image,
+    gallery: item.gallery,
+    advisor_id: item.advisorId,
+    advisor_name: item.advisor.name,
+    advisor_role: item.advisor.role,
+    advisor_license: item.advisor.license,
+    seller_label: item.sellerLabel,
+    views_count: item.viewsCount,
+    published_at: item.publishedAt,
+    updated_at: new Date().toISOString(),
   };
 }
 
@@ -499,12 +601,14 @@ function formatSupabaseError(error: { message?: string; code?: string } | null, 
 
 export async function loadPortalData(adminToken?: string): Promise<{
   properties: PropertyListing[];
+  traspasos: TraspasoListing[];
   advisors: Advisor[];
   leads: LeadRecord[];
   siteContent: SiteContent;
   appointments: VisitAppointment[];
 }> {
   const localProps = readLocal(KEYS.properties, DEFAULT_PROPERTIES);
+  const localTraspasos = readLocal(KEYS.traspasos, DEFAULT_TRASPASOS);
   const localAdvisors = readLocal(KEYS.advisors, DEFAULT_ADVISORS);
   const localLeads = readLocal(KEYS.leads, DEFAULT_LEADS);
   const localContent = mergeSiteContent(
@@ -515,6 +619,7 @@ export async function loadPortalData(adminToken?: string): Promise<{
   if (!isSupabaseConfigured || !supabase) {
     return {
       properties: localProps,
+      traspasos: localTraspasos,
       advisors: localAdvisors,
       leads: localLeads,
       siteContent: localContent,
@@ -526,6 +631,10 @@ export async function loadPortalData(adminToken?: string): Promise<{
     const propsPromise = adminToken
       ? supabase.rpc('admin_list_properties', { p_token: adminToken })
       : supabase.from('properties').select('*').order('featured', { ascending: false });
+
+    const traspasosPromise = adminToken
+      ? supabase.rpc('admin_list_traspasos', { p_token: adminToken })
+      : supabase.from('traspasos').select('*').order('featured', { ascending: false });
 
     const advPromise = adminToken
       ? supabase.rpc('admin_list_advisors', { p_token: adminToken })
@@ -545,8 +654,9 @@ export async function loadPortalData(adminToken?: string): Promise<{
       .eq('id', 'main')
       .maybeSingle();
 
-    const [propsRes, advRes, leadsRes, cmsRes, aptRes] = await Promise.all([
+    const [propsRes, traspasosRes, advRes, leadsRes, cmsRes, aptRes] = await Promise.all([
       propsPromise,
+      traspasosPromise,
       advPromise,
       leadsPromise,
       cmsPromise,
@@ -558,6 +668,10 @@ export async function loadPortalData(adminToken?: string): Promise<{
         Array.isArray(propsRes.data) && propsRes.data.length > 0
           ? propsRes.data.map((row) => mapSupabaseProperty(row as Record<string, unknown>))
           : localProps,
+      traspasos:
+        Array.isArray(traspasosRes.data) && traspasosRes.data.length > 0
+          ? traspasosRes.data.map((row) => mapSupabaseTraspaso(row as Record<string, unknown>))
+          : localTraspasos,
       advisors:
         Array.isArray(advRes.data) && advRes.data.length > 0
           ? advRes.data.map((row) => mapSupabaseAdvisor(row as Record<string, unknown>))
@@ -580,6 +694,7 @@ export async function loadPortalData(adminToken?: string): Promise<{
   } catch {
     return {
       properties: localProps,
+      traspasos: localTraspasos,
       advisors: localAdvisors,
       leads: localLeads,
       siteContent: localContent,
@@ -629,6 +744,58 @@ export async function removeProperty(
   const next = currentList.filter((p) => p.id !== id);
   writeLocal(KEYS.properties, next);
   return next;
+}
+
+export async function upsertTraspaso(
+  item: TraspasoListing,
+  currentList: TraspasoListing[],
+  adminToken?: string
+): Promise<TraspasoListing[]> {
+  if (isSupabaseConfigured && supabase && adminToken) {
+    const { error } = await supabase.rpc('admin_upsert_traspaso', {
+      p_token: adminToken,
+      p_item: toSupabaseTraspaso(item),
+    });
+    if (error) {
+      throw formatSupabaseError(error, 'guardar el traspaso');
+    }
+  }
+
+  const exists = currentList.some((t) => t.id === item.id);
+  const next = exists
+    ? currentList.map((t) => (t.id === item.id ? item : t))
+    : [item, ...currentList];
+  writeLocal(KEYS.traspasos, next);
+  return next;
+}
+
+export async function removeTraspaso(
+  id: string,
+  currentList: TraspasoListing[],
+  adminToken?: string
+): Promise<TraspasoListing[]> {
+  if (isSupabaseConfigured && supabase && adminToken) {
+    const { error } = await supabase.rpc('admin_delete_traspaso', {
+      p_token: adminToken,
+      p_id: id,
+    });
+    if (error) {
+      throw formatSupabaseError(error, 'eliminar el traspaso');
+    }
+  }
+
+  const next = currentList.filter((t) => t.id !== id);
+  writeLocal(KEYS.traspasos, next);
+  return next;
+}
+
+export async function incrementTraspasoViews(id: string): Promise<void> {
+  if (!isSupabaseConfigured || !supabase) return;
+  try {
+    await supabase.rpc('increment_traspaso_views', { p_id: id });
+  } catch {
+    // Non-blocking telemetry
+  }
 }
 
 export async function upsertAdvisor(
@@ -796,12 +963,14 @@ export async function removeAppointment(
 
 export async function resetAllPortalData(): Promise<{
   properties: PropertyListing[];
+  traspasos: TraspasoListing[];
   advisors: Advisor[];
   leads: LeadRecord[];
   siteContent: SiteContent;
   appointments: VisitAppointment[];
 }> {
   writeLocal(KEYS.properties, DEFAULT_PROPERTIES);
+  writeLocal(KEYS.traspasos, DEFAULT_TRASPASOS);
   writeLocal(KEYS.advisors, DEFAULT_ADVISORS);
   writeLocal(KEYS.leads, DEFAULT_LEADS);
   writeLocal(KEYS.siteContent, DEFAULT_SITE_CONTENT);
@@ -809,6 +978,7 @@ export async function resetAllPortalData(): Promise<{
 
   return {
     properties: DEFAULT_PROPERTIES,
+    traspasos: DEFAULT_TRASPASOS,
     advisors: DEFAULT_ADVISORS,
     leads: DEFAULT_LEADS,
     siteContent: DEFAULT_SITE_CONTENT,

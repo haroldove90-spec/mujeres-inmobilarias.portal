@@ -1,20 +1,24 @@
 import React, { useEffect, useState } from 'react';
 import { Check, Image as ImageIcon, Plus, Star, Trash2, Upload } from 'lucide-react';
-import { PropertyListing, SiteContent } from '../../types/portal';
+import { PropertyListing, SiteContent, TraspasoListing } from '../../types/portal';
 import { compressImageFile } from '../../lib/imageUtils';
 
 interface AdminPhotosManagerProps {
   siteContent: SiteContent;
   properties: PropertyListing[];
+  traspasos: TraspasoListing[];
   onSaveSiteContent: (content: SiteContent) => Promise<void>;
   onSaveProperty: (property: PropertyListing) => Promise<void>;
+  onSaveTraspaso: (traspaso: TraspasoListing) => Promise<void>;
 }
 
 export const AdminPhotosManager: React.FC<AdminPhotosManagerProps> = ({
   siteContent,
   properties,
+  traspasos,
   onSaveSiteContent,
   onSaveProperty,
+  onSaveTraspaso,
 }) => {
   const initialGallery =
     siteContent.heroGallery && siteContent.heroGallery.length > 0
@@ -33,6 +37,11 @@ export const AdminPhotosManager: React.FC<AdminPhotosManagerProps> = ({
   const [propSavingId, setPropSavingId] = useState<string | null>(null);
   const [propSavedId, setPropSavedId] = useState<string | null>(null);
   const [propError, setPropError] = useState('');
+
+  const [traspUrlDrafts, setTraspUrlDrafts] = useState<Record<string, string>>({});
+  const [traspSavingId, setTraspSavingId] = useState<string | null>(null);
+  const [traspSavedId, setTraspSavedId] = useState<string | null>(null);
+  const [traspError, setTraspError] = useState('');
 
   useEffect(() => {
     const g =
@@ -146,6 +155,47 @@ export const AdminPhotosManager: React.FC<AdminPhotosManagerProps> = ({
       await updatePropertyGallery(prop, [...baseGallery, ...uploaded]);
     } catch (err) {
       setPropError(err instanceof Error ? err.message : 'No se pudo subir la imagen.');
+    }
+    e.target.value = '';
+  };
+
+  const updateTraspasoGallery = async (trasp: TraspasoListing, nextGallery: string[]) => {
+    setTraspError('');
+    const clean = nextGallery.filter(Boolean);
+    if (clean.length === 0) return;
+    setTraspSavingId(trasp.id);
+    try {
+      await onSaveTraspaso({
+        ...trasp,
+        image: clean[0],
+        gallery: clean,
+        updatedAt: new Date().toISOString(),
+      });
+      setTraspSavedId(trasp.id);
+      window.setTimeout(() => setTraspSavedId(null), 2500);
+    } catch (err) {
+      setTraspError(
+        err instanceof Error ? err.message : 'No se pudieron actualizar las fotos del traspaso.'
+      );
+    } finally {
+      setTraspSavingId(null);
+    }
+  };
+
+  const handleTraspasoUpload = async (
+    trasp: TraspasoListing,
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+    try {
+      const uploaded = await Promise.all(
+        Array.from(files).map((file) => compressImageFile(file))
+      );
+      const baseGallery = trasp.gallery && trasp.gallery.length > 0 ? trasp.gallery : [trasp.image];
+      await updateTraspasoGallery(trasp, [...baseGallery, ...uploaded]);
+    } catch (err) {
+      setTraspError(err instanceof Error ? err.message : 'No se pudo subir la imagen.');
     }
     e.target.value = '';
   };
@@ -434,6 +484,148 @@ export const AdminPhotosManager: React.FC<AdminPhotosManagerProps> = ({
                             onClick={() =>
                               updatePropertyGallery(
                                 prop,
+                                gallery.filter((_, i) => i !== idx)
+                              )
+                            }
+                            aria-label="Eliminar foto"
+                            className="text-[#DC2626] cursor-pointer"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* Block 3: Traspasos Comerciales Photos */}
+      <section className="bg-white border border-[#E6E2E8] p-5 sm:p-6 space-y-4">
+        <div>
+          <h3 className="font-sans text-base font-semibold text-[#161513]">
+            Fotos de Traspasos Comerciales
+          </h3>
+          <p className="text-xs text-[#57534E] mt-0.5">
+            Administra de forma independiente la portada y galería de cada negocio en traspaso.
+          </p>
+        </div>
+
+        {traspError && (
+          <div className="p-3 bg-[#FEF2F2] border border-[#FECACA] text-xs text-[#B91C1C]">
+            {traspError}
+          </div>
+        )}
+
+        <div className="space-y-4">
+          {traspasos.map((trasp) => {
+            const gallery = trasp.gallery && trasp.gallery.length > 0 ? trasp.gallery : [trasp.image];
+            const urlVal = traspUrlDrafts[trasp.id] ?? '';
+            const isSaving = traspSavingId === trasp.id;
+            const isSaved = traspSavedId === trasp.id;
+
+            return (
+              <div
+                key={trasp.id}
+                className="border border-[#E6E2E8] bg-[#F9F8FA] p-4 space-y-3"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <p className="font-mono text-[11px] text-[#892B84] font-semibold">
+                      {trasp.folio} · {trasp.giro}
+                    </p>
+                    <h4 className="text-sm font-semibold text-[#161513]">{trasp.title}</h4>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    {isSaving && (
+                      <span className="text-xs text-[#57534E]">Guardando fotos...</span>
+                    )}
+                    {isSaved && (
+                      <span className="text-xs font-semibold text-[#16A34A] inline-flex items-center gap-1">
+                        <Check className="w-3.5 h-3.5" />
+                        <span>Guardado</span>
+                      </span>
+                    )}
+                    <label className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white border border-[#892B84] text-[#892B84] text-xs font-semibold hover:bg-[#892B84] hover:text-white transition-colors cursor-pointer">
+                      <Upload className="w-3.5 h-3.5" />
+                      <span>Subir fotos</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        multiple
+                        onChange={(e) => handleTraspasoUpload(trasp, e)}
+                        className="hidden"
+                      />
+                    </label>
+                  </div>
+                </div>
+
+                <div className="flex gap-2">
+                  <input
+                    type="url"
+                    value={urlVal}
+                    onChange={(e) =>
+                      setTraspUrlDrafts((prev) => ({ ...prev, [trasp.id]: e.target.value }))
+                    }
+                    placeholder="Pega URL de fotografía para este traspaso..."
+                    className="flex-1 px-3 py-1.5 text-xs bg-white border border-[#E6E2E8] focus:outline-none focus:border-[#892B84]"
+                  />
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const trimmed = urlVal.trim();
+                      if (!trimmed) return;
+                      setTraspUrlDrafts((prev) => ({ ...prev, [trasp.id]: '' }));
+                      await updateTraspasoGallery(trasp, [...gallery, trimmed]);
+                    }}
+                    className="px-3 py-1.5 bg-white border border-[#E6E2E8] text-xs font-semibold text-[#161513] hover:border-[#892B84] cursor-pointer"
+                  >
+                    Agregar URL
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-2.5">
+                  {gallery.map((photo, idx) => (
+                    <div
+                      key={`${trasp.id}-${idx}`}
+                      className="bg-white border border-[#E6E2E8] p-1.5 space-y-1.5"
+                    >
+                      <div className="aspect-[4/3] overflow-hidden bg-[#F9F8FA]">
+                        <img
+                          src={photo}
+                          alt={`${trasp.title} foto ${idx + 1}`}
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover"
+                        />
+                      </div>
+                      <div className="flex items-center justify-between gap-1 text-[10px]">
+                        {idx === 0 ? (
+                          <span className="font-semibold text-[#892B84]">Portada</span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const reordered = [
+                                photo,
+                                ...gallery.filter((_, i) => i !== idx),
+                              ];
+                              updateTraspasoGallery(trasp, reordered);
+                            }}
+                            className="text-[#57534E] hover:text-[#892B84] font-medium cursor-pointer"
+                          >
+                            Hacer portada
+                          </button>
+                        )}
+                        {gallery.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateTraspasoGallery(
+                                trasp,
                                 gallery.filter((_, i) => i !== idx)
                               )
                             }

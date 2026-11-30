@@ -9,6 +9,7 @@ import {
   RegionState,
 } from '../../types/portal';
 import { compressImageFile } from '../../lib/imageUtils';
+import { MEXICAN_STATES } from '../../data/properties';
 
 interface PropertyEditorModalProps {
   isOpen: boolean;
@@ -324,9 +325,11 @@ export const PropertyEditorModal: React.FC<PropertyEditorModalProps> = ({
                 onChange={(e) => setState(e.target.value as RegionState)}
                 className="w-full px-3 py-2 text-sm bg-[#F9F8FA] border border-[#E6E2E8] text-[#161513] focus:outline-none focus:border-[#892B84]"
               >
-                <option value="Querétaro">Querétaro</option>
-                <option value="Yucatán">Yucatán</option>
-                <option value="Estado de México">Estado de México</option>
+                {MEXICAN_STATES.map((st) => (
+                  <option key={st} value={st}>
+                    {st}
+                  </option>
+                ))}
               </select>
             </div>
             <div>

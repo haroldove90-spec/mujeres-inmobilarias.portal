@@ -17,6 +17,7 @@ import {
   Plus,
   Search,
   Star,
+  Store,
   Trash2,
   Upload,
   User,
@@ -32,13 +33,16 @@ import {
   PropertyListing,
   PropertyStatus,
   SiteContent,
+  TraspasoListing,
+  TraspasoStatus,
   VisitAppointment,
 } from '../../types/portal';
-import { formatMxn } from '../../data/properties';
+import { TRASPASO_GIROS, formatMxn } from '../../data/properties';
 import { formatReadableDate } from '../../lib/calendarUtils';
 import { compressImageFile, getInitials, sanitizeImageUrl } from '../../lib/imageUtils';
 import { BrandLogo } from '../BrandLogo';
 import { PropertyEditorModal } from './PropertyEditorModal';
+import { TraspasoEditorModal } from './TraspasoEditorModal';
 import { AdminCmsEditor } from './AdminCmsEditor';
 import { AdminAgenda } from './AdminAgenda';
 import { AdminPhotosManager } from './AdminPhotosManager';
@@ -49,6 +53,7 @@ type AdminView =
   | 'agenda'
   | 'photos'
   | 'properties'
+  | 'traspasos'
   | 'leads'
   | 'advisors'
   | 'cms'
@@ -57,6 +62,7 @@ type AdminView =
 interface AdminDashboardProps {
   session: AdminSession;
   properties: PropertyListing[];
+  traspasos: TraspasoListing[];
   advisors: Advisor[];
   leads: LeadRecord[];
   appointments: VisitAppointment[];
@@ -66,6 +72,8 @@ interface AdminDashboardProps {
   onUpdateProfile: (updates: AdminProfileUpdates) => Promise<void>;
   onSaveProperty: (property: PropertyListing) => Promise<void>;
   onDeleteProperty: (id: string) => Promise<void>;
+  onSaveTraspaso: (traspaso: TraspasoListing) => Promise<void>;
+  onDeleteTraspaso: (id: string) => Promise<void>;
   onUpdateLead: (lead: LeadRecord) => Promise<void>;
   onSaveAdvisor: (advisor: Advisor) => Promise<void>;
   onDeleteAdvisor: (id: string) => Promise<void>;
@@ -92,9 +100,17 @@ const PROPERTY_STATUS_OPTIONS: PropertyStatus[] = [
   'Oculta',
 ];
 
+const TRASPASO_STATUS_OPTIONS: TraspasoStatus[] = [
+  'Disponible',
+  'Apartado',
+  'Traspasado',
+  'Oculto',
+];
+
 export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   session,
   properties,
+  traspasos,
   advisors,
   leads,
   appointments,
@@ -104,6 +120,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   onUpdateProfile,
   onSaveProperty,
   onDeleteProperty,
+  onSaveTraspaso,
+  onDeleteTraspaso,
   onUpdateLead,
   onSaveAdvisor,
   onDeleteAdvisor,
@@ -125,6 +143,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [confirmDeletePropId, setConfirmDeletePropId] = useState<string | null>(null);
   const [editorOpen, setEditorOpen] = useState(false);
   const [editorProperty, setEditorProperty] = useState<PropertyListing | null>(null);
+
+  // Traspasos table controls
+  const [traspQuery, setTraspQuery] = useState('');
+  const [traspGiroFilter, setTraspGiroFilter] = useState<string>('Todos');
+  const [traspStatusFilter, setTraspStatusFilter] = useState<'Todos' | TraspasoStatus>('Todos');
+  const [editingTraspPriceId, setEditingTraspPriceId] = useState<string | null>(null);
+  const [editingTraspPriceValue, setEditingTraspPriceValue] = useState('');
+  const [confirmDeleteTraspId, setConfirmDeleteTraspId] = useState<string | null>(null);
+  const [traspEditorOpen, setTraspEditorOpen] = useState(false);
+  const [editorTraspaso, setEditorTraspaso] = useState<TraspasoListing | null>(null);
 
   // Leads CRM controls
   const [leadStatusFilter, setLeadStatusFilter] = useState<'Todos' | LeadStatus>('Todos');
@@ -149,15 +177,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   const metrics = useMemo(() => {
     const active = properties.filter((p) => p.status !== 'Oculta').length;
-    const forSale = properties.filter(
-      (p) => (p.operation === 'Venta' || p.operation === 'Terreno') && p.status !== 'Oculta'
-    ).length;
+    const activeTraspasos = traspasos.filter((t) => t.status !== 'Oculto').length;
     const scheduledVisits = appointments.filter(
       (a) => a.status === 'Programada' || a.status === 'Confirmada'
     ).length;
     const newLeads = leads.filter((l) => l.status === 'Nuevo').length;
-    return { active, forSale, scheduledVisits, newLeads };
-  }, [properties, leads, appointments]);
+    return { active, activeTraspasos, scheduledVisits, newLeads };
+  }, [properties, traspasos, leads, appointments]);
 
   const filteredProps = useMemo(() => {
     const q = propQuery.trim().toLowerCase();
@@ -171,6 +197,19 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       return true;
     });
   }, [properties, propQuery, propOpFilter, propStatusFilter]);
+
+  const filteredTraspasos = useMemo(() => {
+    const q = traspQuery.trim().toLowerCase();
+    return traspasos.filter((t) => {
+      if (traspGiroFilter !== 'Todos' && t.giro !== traspGiroFilter) return false;
+      if (traspStatusFilter !== 'Todos' && t.status !== traspStatusFilter) return false;
+      if (q) {
+        const hay = `${t.folio} ${t.title} ${t.giro} ${t.zone} ${t.state}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [traspasos, traspQuery, traspGiroFilter, traspStatusFilter]);
 
   const filteredLeads = useMemo(() => {
     const q = leadQuery.trim().toLowerCase();
@@ -195,6 +234,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       { id: 'agenda', label: 'Agenda de visitas', icon: <Calendar className="w-4 h-4" /> },
       { id: 'photos', label: 'Fotos y Portada', icon: <ImageIcon className="w-4 h-4" /> },
       { id: 'properties', label: 'Inmuebles y precios', icon: <Building2 className="w-4 h-4" /> },
+      { id: 'traspasos', label: 'Traspasos comerciales', icon: <Store className="w-4 h-4" /> },
       { id: 'leads', label: 'Prospectos y visitas', icon: <Inbox className="w-4 h-4" /> },
       { id: 'advisors', label: 'Asesoras', icon: <Users className="w-4 h-4" /> },
       { id: 'cms', label: 'Contenidos del portal', icon: <FileText className="w-4 h-4" /> },
@@ -218,6 +258,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       });
     }
     setEditingPriceId(null);
+  };
+
+  const handleInlineTraspPriceSave = async (trasp: TraspasoListing) => {
+    const val = Number(editingTraspPriceValue);
+    if (!isNaN(val) && val > 0) {
+      await onSaveTraspaso({
+        ...trasp,
+        priceMxn: val,
+        updatedAt: new Date().toISOString(),
+      });
+    }
+    setEditingTraspPriceId(null);
   };
 
   const openAdvisorForm = (adv?: Advisor) => {
@@ -475,17 +527,31 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               <span className="hidden sm:inline">Ver portal público</span>
               <span className="sm:hidden">Portal</span>
             </button>
-            <button
-              type="button"
-              onClick={() => {
-                setEditorProperty(null);
-                setEditorOpen(true);
-              }}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-[#892B84] text-white text-xs font-semibold hover:bg-[#6E206A] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>Nuevo inmueble</span>
-            </button>
+            {view === 'traspasos' ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setEditorTraspaso(null);
+                  setTraspEditorOpen(true);
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-[#892B84] text-white text-xs font-semibold hover:bg-[#6E206A] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Nuevo traspaso</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  setEditorProperty(null);
+                  setEditorOpen(true);
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-[#892B84] text-white text-xs font-semibold hover:bg-[#6E206A] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Nuevo inmueble</span>
+              </button>
+            )}
           </div>
         </header>
 
@@ -501,9 +567,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   </p>
                 </div>
                 <div className="bg-white border border-[#E6E2E8] p-5">
-                  <p className="text-xs text-[#57534E]">Venta y Terrenos</p>
+                  <p className="text-xs text-[#57534E]">Traspasos activos</p>
                   <p className="mt-2 font-mono text-2xl font-medium text-[#161513] tabular-nums">
-                    {metrics.forSale}
+                    {metrics.activeTraspasos}
                   </p>
                 </div>
                 <div className="bg-white border border-[#E6E2E8] p-5">
@@ -520,7 +586,21 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                <button
+                  type="button"
+                  onClick={() => setView('traspasos')}
+                  className="bg-white border border-[#E6E2E8] hover:border-[#892B84] p-4 text-left transition-colors cursor-pointer"
+                >
+                  <p className="text-xs font-semibold text-[#892B84] inline-flex items-center gap-1.5">
+                    <Store className="w-3.5 h-3.5" />
+                    <span>Traspasos Comerciales</span>
+                  </p>
+                  <p className="mt-1 text-xs text-[#57534E]">
+                    Publica negocios con métricas financieras, ROI, inventario y confidencialidad.
+                  </p>
+                </button>
+
                 <button
                   type="button"
                   onClick={() => setView('photos')}
@@ -531,7 +611,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     <span>Fotos y Portada</span>
                   </p>
                   <p className="mt-1 text-xs text-[#57534E]">
-                    Cambia la foto principal del portal, galería de portada y fotos de inmuebles.
+                    Cambia la foto principal del portal, inmuebles y traspasos.
                   </p>
                 </button>
 
@@ -682,8 +762,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             <AdminPhotosManager
               siteContent={siteContent}
               properties={properties}
+              traspasos={traspasos}
               onSaveSiteContent={onSaveSiteContent}
               onSaveProperty={onSaveProperty}
+              onSaveTraspaso={onSaveTraspaso}
             />
           )}
 
@@ -917,6 +999,286 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         setPropQuery('');
                         setPropOpFilter('Todas');
                         setPropStatusFilter('Todos');
+                      }}
+                      className="px-3.5 py-2 border border-[#E6E2E8] text-xs font-semibold cursor-pointer"
+                    >
+                      Limpiar filtros
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* VIEW 2C: INDEPENDENT TRASPASOS MANAGEMENT */}
+          {view === 'traspasos' && (
+            <div className="space-y-4">
+              <div className="bg-white border border-[#E6E2E8] p-4 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-3 flex-1 min-w-0">
+                  <div className="relative w-full sm:w-64">
+                    <Search className="w-4 h-4 text-[#57534E] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="search"
+                      value={traspQuery}
+                      onChange={(e) => setTraspQuery(e.target.value)}
+                      placeholder="Buscar folio, negocio, giro o zona..."
+                      className="w-full pl-9 pr-3 py-2 text-xs bg-[#F9F8FA] border border-[#E6E2E8] focus:outline-none focus:border-[#892B84]"
+                    />
+                  </div>
+
+                  <select
+                    value={traspGiroFilter}
+                    onChange={(e) => setTraspGiroFilter(e.target.value)}
+                    className="px-3 py-2 text-xs bg-[#F9F8FA] border border-[#E6E2E8] focus:outline-none focus:border-[#892B84]"
+                  >
+                    <option value="Todos">Todos los giros</option>
+                    {TRASPASO_GIROS.map((g) => (
+                      <option key={g} value={g}>
+                        {g}
+                      </option>
+                    ))}
+                  </select>
+
+                  <select
+                    value={traspStatusFilter}
+                    onChange={(e) =>
+                      setTraspStatusFilter(e.target.value as 'Todos' | TraspasoStatus)
+                    }
+                    className="px-3 py-2 text-xs bg-[#F9F8FA] border border-[#E6E2E8] focus:outline-none focus:border-[#892B84]"
+                  >
+                    <option value="Todos">Todos los estatus</option>
+                    {TRASPASO_STATUS_OPTIONS.map((st) => (
+                      <option key={st} value={st}>
+                        {st}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="flex items-center gap-3">
+                  <span className="font-mono text-xs text-[#57534E] tabular-nums">
+                    {filteredTraspasos.length} traspasos
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditorTraspaso(null);
+                      setTraspEditorOpen(true);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 bg-[#892B84] text-white text-xs font-semibold hover:bg-[#6E206A] cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Agregar traspaso</span>
+                  </button>
+                </div>
+              </div>
+
+              <div className="bg-white border border-[#E6E2E8] overflow-x-auto">
+                <table className="w-full text-left border-collapse min-w-[860px]">
+                  <thead>
+                    <tr className="border-b border-[#E6E2E8] bg-[#F9F8FA] text-[11px] uppercase tracking-[0.14em] text-[#57534E]">
+                      <th className="py-3 px-4 font-semibold">Folio</th>
+                      <th className="py-3 px-4 font-semibold">Negocio / Giro / Plaza</th>
+                      <th className="py-3 px-4 font-semibold">Ventas / Utilidad</th>
+                      <th className="py-3 px-4 font-semibold">Estatus</th>
+                      <th className="py-3 px-4 font-semibold text-right">Traspaso (MXN)</th>
+                      <th className="py-3 px-4 font-semibold text-center">Visitas</th>
+                      <th className="py-3 px-4 font-semibold text-center">Destacado</th>
+                      <th className="py-3 px-4 font-semibold text-right">Acciones</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#E6E2E8] text-xs">
+                    {filteredTraspasos.map((trasp) => (
+                      <tr key={trasp.id} className="hover:bg-[#F9F8FA]">
+                        <td className="py-3 px-4 font-mono text-[#892B84] font-medium whitespace-nowrap">
+                          {trasp.folio}
+                        </td>
+                        <td className="py-3 px-4 min-w-[230px]">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <p className="font-semibold text-[#161513]">{trasp.title}</p>
+                            {trasp.verified && (
+                              <span className="px-1.5 py-0.5 bg-[#ECFDF5] text-[#047857] text-[10px] font-semibold">
+                                Verificado
+                              </span>
+                            )}
+                            {trasp.urgent && (
+                              <span className="px-1.5 py-0.5 bg-[#FFFBEB] text-[#B45309] text-[10px] font-semibold">
+                                Urgente
+                              </span>
+                            )}
+                            {trasp.confidentialLocation && (
+                              <span className="px-1.5 py-0.5 bg-[#F5F5F4] text-[#57534E] text-[10px] font-semibold">
+                                Confidencial
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-[11px] text-[#57534E] truncate">
+                            {trasp.giro} · {trasp.zone}, {trasp.state}
+                          </p>
+                        </td>
+                        <td className="py-3 px-4 font-mono tabular-nums whitespace-nowrap">
+                          <p className="text-[#161513]">{formatMxn(trasp.monthlySalesMxn)} vta</p>
+                          <p className="text-[11px] text-[#15803D]">
+                            {formatMxn(trasp.monthlyNetProfitMxn)} util · {trasp.paybackMonths}m ROI
+                          </p>
+                        </td>
+                        <td className="py-3 px-4 whitespace-nowrap">
+                          <select
+                            aria-label={`Cambiar estatus de ${trasp.title}`}
+                            value={trasp.status}
+                            onChange={(e) =>
+                              onSaveTraspaso({
+                                ...trasp,
+                                status: e.target.value as TraspasoStatus,
+                                updatedAt: new Date().toISOString(),
+                              })
+                            }
+                            className={`px-2 py-1 text-xs border bg-white focus:outline-none focus:border-[#892B84] ${
+                              trasp.status === 'Disponible'
+                                ? 'text-[#16A34A] border-[#E6E2E8]'
+                                : trasp.status === 'Apartado'
+                                ? 'text-[#D97706] border-[#E6E2E8]'
+                                : 'text-[#57534E] border-[#E6E2E8]'
+                            }`}
+                          >
+                            {TRASPASO_STATUS_OPTIONS.map((st) => (
+                              <option key={st} value={st}>
+                                {st}
+                              </option>
+                            ))}
+                          </select>
+                        </td>
+                        <td className="py-3 px-4 text-right font-mono tabular-nums whitespace-nowrap">
+                          {editingTraspPriceId === trasp.id ? (
+                            <div className="inline-flex items-center gap-1 justify-end">
+                              <input
+                                type="number"
+                                min={0}
+                                step={5000}
+                                value={editingTraspPriceValue}
+                                onChange={(e) => setEditingTraspPriceValue(e.target.value)}
+                                className="w-28 px-2 py-1 text-xs text-right border border-[#892B84] bg-white focus:outline-none"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => handleInlineTraspPriceSave(trasp)}
+                                aria-label="Guardar monto de traspaso"
+                                className="p-1 bg-[#892B84] text-white cursor-pointer"
+                              >
+                                <Check className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setEditingTraspPriceId(null)}
+                                aria-label="Cancelar"
+                                className="p-1 border border-[#E6E2E8] text-[#57534E] cursor-pointer"
+                              >
+                                <X className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingTraspPriceId(trasp.id);
+                                setEditingTraspPriceValue(String(trasp.priceMxn));
+                              }}
+                              title="Clic para editar monto rápido"
+                              className="inline-flex items-center gap-1.5 text-[#161513] hover:text-[#892B84] cursor-pointer"
+                            >
+                              <span>{formatMxn(trasp.priceMxn)}</span>
+                              <Edit3 className="w-3 h-3 opacity-60" />
+                            </button>
+                          )}
+                          <p className="text-[10px] text-[#57534E]">
+                            Renta {formatMxn(trasp.monthlyRentMxn)}/m
+                          </p>
+                        </td>
+                        <td className="py-3 px-4 text-center font-mono text-[#57534E] tabular-nums">
+                          {trasp.viewsCount}
+                        </td>
+                        <td className="py-3 px-4 text-center">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onSaveTraspaso({
+                                ...trasp,
+                                featured: !trasp.featured,
+                                updatedAt: new Date().toISOString(),
+                              })
+                            }
+                            aria-label={
+                              trasp.featured ? 'Quitar de destacados' : 'Marcar como destacado'
+                            }
+                            className={`p-1.5 inline-flex items-center justify-center cursor-pointer ${
+                              trasp.featured
+                                ? 'text-[#892B84]'
+                                : 'text-[#A8A29E] hover:text-[#161513]'
+                            }`}
+                          >
+                            <Star className={`w-4 h-4 ${trasp.featured ? 'fill-current' : ''}`} />
+                          </button>
+                        </td>
+                        <td className="py-3 px-4 text-right whitespace-nowrap">
+                          {confirmDeleteTraspId === trasp.id ? (
+                            <div className="inline-flex items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  await onDeleteTraspaso(trasp.id);
+                                  setConfirmDeleteTraspId(null);
+                                }}
+                                className="px-2 py-1 bg-[#DC2626] text-white text-[11px] font-semibold cursor-pointer"
+                              >
+                                Eliminar
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteTraspId(null)}
+                                className="px-2 py-1 border border-[#E6E2E8] text-[11px] cursor-pointer"
+                              >
+                                No
+                              </button>
+                            </div>
+                          ) : (
+                            <div className="inline-flex items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditorTraspaso(trasp);
+                                  setTraspEditorOpen(true);
+                                }}
+                                className="px-2.5 py-1 border border-[#E6E2E8] text-xs font-medium text-[#161513] hover:border-[#892B84] hover:text-[#892B84] cursor-pointer"
+                              >
+                                Editar
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteTraspId(trasp.id)}
+                                aria-label={`Eliminar ${trasp.title}`}
+                                className="p-1.5 text-[#57534E] hover:text-[#DC2626] cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+
+                {filteredTraspasos.length === 0 && (
+                  <div className="p-10 text-center space-y-3">
+                    <p className="text-sm font-medium text-[#161513]">
+                      No hay traspasos que coincidan con la búsqueda.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTraspQuery('');
+                        setTraspGiroFilter('Todos');
+                        setTraspStatusFilter('Todos');
                       }}
                       className="px-3.5 py-2 border border-[#E6E2E8] text-xs font-semibold cursor-pointer"
                     >
@@ -1568,6 +1930,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         advisors={advisors}
         onClose={() => setEditorOpen(false)}
         onSave={onSaveProperty}
+      />
+
+      {/* Full Independent Traspaso Editor Modal */}
+      <TraspasoEditorModal
+        isOpen={traspEditorOpen}
+        initialTraspaso={editorTraspaso}
+        advisors={advisors}
+        onClose={() => setTraspEditorOpen(false)}
+        onSave={onSaveTraspaso}
       />
     </div>
   );

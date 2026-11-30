@@ -82,6 +82,56 @@ create table if not exists public.properties (
   created_at timestamptz not null default now()
 );
 
+alter table public.properties drop constraint if exists properties_state_check;
+
+-- 4B. Traspasos de negocios y locales comerciales (módulo independiente)
+create table if not exists public.traspasos (
+  id text primary key,
+  folio text not null unique,
+  title text not null,
+  giro text not null,
+  state text not null,
+  zone text not null,
+  confidential_location boolean not null default false,
+  status text not null default 'Disponible' check (status in ('Disponible', 'Apartado', 'Traspasado', 'Oculto')),
+  featured boolean not null default false,
+  verified boolean not null default true,
+  urgent boolean not null default false,
+  document_verified boolean not null default true,
+  price_mxn numeric not null check (price_mxn >= 0),
+  monthly_rent_mxn numeric not null default 0,
+  monthly_sales_mxn numeric not null default 0,
+  monthly_net_profit_mxn numeric not null default 0,
+  area_m2 numeric not null default 0,
+  payback_months integer not null default 0,
+  includes_inventory_summary text not null default '',
+  employees_count integer not null default 0,
+  business_age_years numeric not null default 0,
+  operating_status text not null default 'En operación activa',
+  lease_remaining_years numeric not null default 0,
+  lease_renewal_guaranteed boolean not null default true,
+  security_deposit_months numeric not null default 2,
+  guarantee_requirement text not null default '',
+  alcohol_license text not null default 'No requerida / No',
+  trademark_impi text not null default '',
+  company_rfc_clean text not null default '',
+  sanitary_notice text not null default '',
+  description text not null default '',
+  transfer_reason text not null default '',
+  inventory_items jsonb not null default '[]'::jsonb,
+  image text not null,
+  gallery jsonb not null default '[]'::jsonb,
+  advisor_id text not null default '',
+  advisor_name text not null default '',
+  advisor_role text not null default '',
+  advisor_license text not null default '',
+  seller_label text not null default '',
+  views_count integer not null default 0,
+  published_at text not null default '',
+  updated_at timestamptz not null default now(),
+  created_at timestamptz not null default now()
+);
+
 -- 5. Prospectos y solicitudes de visita (CRM)
 create table if not exists public.leads (
   id uuid primary key default gen_random_uuid(),
@@ -89,7 +139,7 @@ create table if not exists public.leads (
   email text not null,
   phone text not null,
   intent text not null,
-  source text not null check (source in ('Contacto general', 'Ficha de propiedad')),
+  source text not null check (source in ('Contacto general', 'Ficha de propiedad', 'Ficha de traspaso')),
   property_id text null,
   property_title text null,
   property_folio text null,
@@ -130,17 +180,22 @@ create table if not exists public.appointments (
   created_at timestamptz not null default now()
 );
 
+alter table public.leads drop constraint if exists leads_source_check;
+alter table public.leads add constraint leads_source_check check (source in ('Contacto general', 'Ficha de propiedad', 'Ficha de traspaso'));
+
 -- 8. Row Level Security (RLS)
 alter table public.portal_users enable row level security;
 alter table public.portal_sessions enable row level security;
 alter table public.advisors enable row level security;
 alter table public.properties enable row level security;
+alter table public.traspasos enable row level security;
 alter table public.leads enable row level security;
 alter table public.site_content enable row level security;
 alter table public.appointments enable row level security;
 
 -- Limpieza idempotente de políticas previas
 drop policy if exists "Public read properties" on public.properties;
+drop policy if exists "Public read traspasos" on public.traspasos;
 drop policy if exists "Public read advisors" on public.advisors;
 drop policy if exists "Public read site_content" on public.site_content;
 drop policy if exists "Public insert leads" on public.leads;
@@ -153,6 +208,9 @@ drop policy if exists "Authenticated manage site_content" on public.site_content
 create policy "Public read properties" on public.properties
   for select using (status <> 'Oculta');
 
+create policy "Public read traspasos" on public.traspasos
+  for select using (status <> 'Oculto');
+
 create policy "Public read advisors" on public.advisors
   for select using (active = true);
 
@@ -164,7 +222,7 @@ create policy "Public insert leads" on public.leads
 
 -- Permisos de acceso API (indispensables para que anon/authenticated lean el portal público)
 grant usage on schema public to anon, authenticated;
-grant select on public.properties, public.advisors, public.site_content to anon, authenticated;
+grant select on public.properties, public.traspasos, public.advisors, public.site_content to anon, authenticated;
 grant insert on public.leads to anon, authenticated;
 
 -- 8. Funciones seguras de autenticación y administración (SECURITY DEFINER)
@@ -742,12 +800,166 @@ begin
 end;
 $$;
 
+create or replace function public.admin_list_traspasos(p_token text)
+returns setof public.traspasos
+language plpgsql
+security definer
+set search_path = public, extensions
+as $$
+begin
+  perform public.require_admin_role(p_token, false);
+  return query select * from public.traspasos order by featured desc, updated_at desc;
+end;
+$$;
+
+create or replace function public.admin_upsert_traspaso(p_token text, p_item jsonb)
+returns void
+language plpgsql
+security definer
+set search_path = public, extensions
+as $$
+begin
+  perform public.require_admin_role(p_token, false);
+
+  insert into public.traspasos (
+    id, folio, title, giro, state, zone, confidential_location, status,
+    featured, verified, urgent, document_verified,
+    price_mxn, monthly_rent_mxn, monthly_sales_mxn, monthly_net_profit_mxn,
+    area_m2, payback_months, includes_inventory_summary,
+    employees_count, business_age_years, operating_status,
+    lease_remaining_years, lease_renewal_guaranteed, security_deposit_months, guarantee_requirement,
+    alcohol_license, trademark_impi, company_rfc_clean, sanitary_notice,
+    description, transfer_reason, inventory_items, image, gallery,
+    advisor_id, advisor_name, advisor_role, advisor_license, seller_label,
+    views_count, published_at, updated_at
+  )
+  values (
+    p_item->>'id',
+    p_item->>'folio',
+    p_item->>'title',
+    p_item->>'giro',
+    p_item->>'state',
+    p_item->>'zone',
+    coalesce((p_item->>'confidential_location')::boolean, false),
+    coalesce(p_item->>'status', 'Disponible'),
+    coalesce((p_item->>'featured')::boolean, false),
+    coalesce((p_item->>'verified')::boolean, true),
+    coalesce((p_item->>'urgent')::boolean, false),
+    coalesce((p_item->>'document_verified')::boolean, true),
+    coalesce((p_item->>'price_mxn')::numeric, 0),
+    coalesce((p_item->>'monthly_rent_mxn')::numeric, 0),
+    coalesce((p_item->>'monthly_sales_mxn')::numeric, 0),
+    coalesce((p_item->>'monthly_net_profit_mxn')::numeric, 0),
+    coalesce((p_item->>'area_m2')::numeric, 0),
+    coalesce((p_item->>'payback_months')::integer, 0),
+    coalesce(p_item->>'includes_inventory_summary', ''),
+    coalesce((p_item->>'employees_count')::integer, 0),
+    coalesce((p_item->>'business_age_years')::numeric, 0),
+    coalesce(p_item->>'operating_status', 'En operación activa'),
+    coalesce((p_item->>'lease_remaining_years')::numeric, 0),
+    coalesce((p_item->>'lease_renewal_guaranteed')::boolean, true),
+    coalesce((p_item->>'security_deposit_months')::numeric, 2),
+    coalesce(p_item->>'guarantee_requirement', ''),
+    coalesce(p_item->>'alcohol_license', 'No requerida / No'),
+    coalesce(p_item->>'trademark_impi', ''),
+    coalesce(p_item->>'company_rfc_clean', ''),
+    coalesce(p_item->>'sanitary_notice', ''),
+    coalesce(p_item->>'description', ''),
+    coalesce(p_item->>'transfer_reason', ''),
+    coalesce(p_item->'inventory_items', '[]'::jsonb),
+    p_item->>'image',
+    coalesce(p_item->'gallery', '[]'::jsonb),
+    coalesce(p_item->>'advisor_id', ''),
+    coalesce(p_item->>'advisor_name', ''),
+    coalesce(p_item->>'advisor_role', ''),
+    coalesce(p_item->>'advisor_license', ''),
+    coalesce(p_item->>'seller_label', ''),
+    coalesce((p_item->>'views_count')::integer, 0),
+    coalesce(p_item->>'published_at', to_char(now(), 'YYYY-MM-DD')),
+    now()
+  )
+  on conflict (id) do update set
+    folio = excluded.folio,
+    title = excluded.title,
+    giro = excluded.giro,
+    state = excluded.state,
+    zone = excluded.zone,
+    confidential_location = excluded.confidential_location,
+    status = excluded.status,
+    featured = excluded.featured,
+    verified = excluded.verified,
+    urgent = excluded.urgent,
+    document_verified = excluded.document_verified,
+    price_mxn = excluded.price_mxn,
+    monthly_rent_mxn = excluded.monthly_rent_mxn,
+    monthly_sales_mxn = excluded.monthly_sales_mxn,
+    monthly_net_profit_mxn = excluded.monthly_net_profit_mxn,
+    area_m2 = excluded.area_m2,
+    payback_months = excluded.payback_months,
+    includes_inventory_summary = excluded.includes_inventory_summary,
+    employees_count = excluded.employees_count,
+    business_age_years = excluded.business_age_years,
+    operating_status = excluded.operating_status,
+    lease_remaining_years = excluded.lease_remaining_years,
+    lease_renewal_guaranteed = excluded.lease_renewal_guaranteed,
+    security_deposit_months = excluded.security_deposit_months,
+    guarantee_requirement = excluded.guarantee_requirement,
+    alcohol_license = excluded.alcohol_license,
+    trademark_impi = excluded.trademark_impi,
+    company_rfc_clean = excluded.company_rfc_clean,
+    sanitary_notice = excluded.sanitary_notice,
+    description = excluded.description,
+    transfer_reason = excluded.transfer_reason,
+    inventory_items = excluded.inventory_items,
+    image = excluded.image,
+    gallery = excluded.gallery,
+    advisor_id = excluded.advisor_id,
+    advisor_name = excluded.advisor_name,
+    advisor_role = excluded.advisor_role,
+    advisor_license = excluded.advisor_license,
+    seller_label = excluded.seller_label,
+    views_count = excluded.views_count,
+    published_at = excluded.published_at,
+    updated_at = now();
+end;
+$$;
+
+create or replace function public.admin_delete_traspaso(p_token text, p_id text)
+returns void
+language plpgsql
+security definer
+set search_path = public, extensions
+as $$
+begin
+  perform public.require_admin_role(p_token, false);
+  delete from public.traspasos where id = p_id;
+end;
+$$;
+
+create or replace function public.increment_traspaso_views(p_id text)
+returns void
+language plpgsql
+security definer
+set search_path = public, extensions
+as $$
+begin
+  update public.traspasos
+  set views_count = coalesce(views_count, 0) + 1
+  where id = p_id
+    and status <> 'Oculto';
+end;
+$$;
+
 grant execute on function public.login_portal_user(text, text, text) to anon, authenticated;
 grant execute on function public.logout_portal_user(text) to anon, authenticated;
 grant execute on function public.admin_update_own_profile(text, text, text, text, text, text, text) to anon, authenticated;
 grant execute on function public.admin_list_properties(text) to anon, authenticated;
 grant execute on function public.admin_upsert_property(text, jsonb) to anon, authenticated;
 grant execute on function public.admin_delete_property(text, text) to anon, authenticated;
+grant execute on function public.admin_list_traspasos(text) to anon, authenticated;
+grant execute on function public.admin_upsert_traspaso(text, jsonb) to anon, authenticated;
+grant execute on function public.admin_delete_traspaso(text, text) to anon, authenticated;
+grant execute on function public.increment_traspaso_views(text) to anon, authenticated;
 grant execute on function public.admin_list_advisors(text) to anon, authenticated;
 grant execute on function public.admin_upsert_advisor(text, jsonb) to anon, authenticated;
 grant execute on function public.admin_delete_advisor(text, text) to anon, authenticated;

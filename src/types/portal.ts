@@ -1,7 +1,10 @@
 export type OperationType = 'Venta' | 'Renta' | 'Terreno';
 export type PropertyCategory = 'Residencial' | 'Villa' | 'Terreno' | 'Corporativo';
-export type RegionState = 'Querétaro' | 'Yucatán' | 'Estado de México';
+export type RegionState = string;
 export type PropertyStatus = 'Disponible' | 'Apartada' | 'Vendida' | 'Rentada' | 'Oculta';
+
+export type TraspasoStatus = 'Disponible' | 'Apartado' | 'Traspasado' | 'Oculto';
+export type TraspasoOperatingStatus = 'En operación activa' | 'Cerrado / listo para abrir';
 
 export type NosotrasTabId = 'mision' | 'vision' | 'valores' | 'alianzas';
 
@@ -82,13 +85,61 @@ export interface PropertyListing {
   updatedAt: string;
 }
 
+export interface TraspasoListing {
+  id: string;
+  folio: string;
+  title: string;
+  giro: string;
+  state: string;
+  zone: string;
+  confidentialLocation: boolean;
+  status: TraspasoStatus;
+  featured: boolean;
+  verified: boolean;
+  urgent: boolean;
+  documentVerified: boolean;
+  priceMxn: number;
+  monthlyRentMxn: number;
+  monthlySalesMxn: number;
+  monthlyNetProfitMxn: number;
+  areaM2: number;
+  paybackMonths: number;
+  includesInventorySummary: string;
+  employeesCount: number;
+  businessAgeYears: number;
+  operatingStatus: TraspasoOperatingStatus;
+  leaseRemainingYears: number;
+  leaseRenewalGuaranteed: boolean;
+  securityDepositMonths: number;
+  guaranteeRequirement: string;
+  alcoholLicense: string;
+  trademarkImpi: string;
+  companyRfcClean: string;
+  sanitaryNotice: string;
+  description: string;
+  transferReason: string;
+  inventoryItems: string[];
+  image: string;
+  gallery: string[];
+  advisorId: string;
+  advisor: {
+    name: string;
+    role: string;
+    license: string;
+  };
+  sellerLabel: string;
+  viewsCount: number;
+  publishedAt: string;
+  updatedAt: string;
+}
+
 export interface LeadRecord {
   id: string;
   name: string;
   email: string;
   phone: string;
   intent: string;
-  source: 'Contacto general' | 'Ficha de propiedad';
+  source: 'Contacto general' | 'Ficha de propiedad' | 'Ficha de traspaso';
   propertyId?: string;
   propertyTitle?: string;
   propertyFolio?: string;
@@ -134,6 +185,7 @@ export interface SectionVisibility {
   nosotras: boolean;
   servicios: boolean;
   inmuebles: boolean;
+  traspasos: boolean;
   contacto: boolean;
 }
 
@@ -162,6 +214,9 @@ export interface SiteContent {
   servicesList: ServiceItem[];
   inmueblesKicker: string;
   inmueblesHeading: string;
+  traspasosKicker: string;
+  traspasosHeading: string;
+  traspasosSubtitle: string;
   contactKicker: string;
   contactHeading: string;
   contactSubtitle: string;
