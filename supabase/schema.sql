@@ -1,5 +1,5 @@
 -- Esquema SQL completo y actualizado para Supabase — Mujer Inmobiliaria & Asociadas
--- Seguro para re-ejecutar en proyectos existentes (dtgnwgtrtbufdslfeakk).
+-- Seguro para re-ejecutar en proyectos existentes (rosjojbqsmnryvkujqwc).
 -- Ejecutar en el SQL Editor de tu proyecto Supabase.
 
 create extension if not exists "pgcrypto";
