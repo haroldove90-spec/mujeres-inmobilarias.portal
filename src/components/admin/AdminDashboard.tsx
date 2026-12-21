@@ -474,13 +474,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   return (
     <div className="min-h-screen bg-[#F9F8FA] text-[#161513] flex">
       {/* Sidebar Desktop */}
-      <aside className="hidden lg:flex w-[260px] shrink-0 bg-white border-r border-[#E6E2E8] flex-col justify-between">
-        <div>
-          <div className="h-16 px-5 border-b border-[#E6E2E8] flex items-center">
-            <BrandLogo className="h-9 w-auto" />
-          </div>
+      <aside className="hidden lg:flex w-[260px] shrink-0 bg-white border-r border-[#E6E2E8] flex-col sticky top-0 h-screen">
+        <div className="h-16 px-5 border-b border-[#E6E2E8] flex items-center shrink-0">
+          <BrandLogo className="h-9 w-auto" />
+        </div>
 
-          <nav aria-label="Menú de administración" className="p-3 space-y-1">
+        <nav aria-label="Menú de administración" className="flex-1 overflow-y-auto p-3 space-y-1">
             {visibleNavItems.map((item) => {
               const active = view === item.id;
               return (
@@ -528,10 +527,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 </button>
               );
             })}
-          </nav>
-        </div>
+        </nav>
 
-        <div className="p-4 border-t border-[#E6E2E8] space-y-3">
+        <div className="p-4 border-t border-[#E6E2E8] space-y-3 shrink-0 bg-white">
           <button
             type="button"
             onClick={() => setView('profile')}
@@ -696,7 +694,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             </p>
           </div>
 
-          <div className="flex items-center gap-2.5 shrink-0">
+          <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
             <button
               type="button"
               onClick={onBackToPortal}
@@ -705,6 +703,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               <ArrowLeft className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">Ver portal público</span>
               <span className="sm:hidden">Portal</span>
+            </button>
+            <button
+              type="button"
+              onClick={onLogout}
+              aria-label="Cerrar sesión"
+              title="Cerrar sesión"
+              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 border border-[#E6E2E8] bg-white text-xs font-medium text-[#57534E] hover:border-[#B91C1C]/40 hover:text-[#B91C1C] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              <span className="hidden md:inline">Cerrar sesión</span>
             </button>
             {(view === 'traspasos' || view === 'properties' || view === 'overview') &&
               (view === 'traspasos' ? (
