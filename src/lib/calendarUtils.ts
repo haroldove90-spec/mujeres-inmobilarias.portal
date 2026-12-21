@@ -54,8 +54,8 @@ function buildVEvent(apt: VisitAppointment): string {
     'BEGIN:VEVENT',
     `UID:${apt.id}@mujerinmobiliaria`,
     `DTSTAMP:${dtStamp}`,
-    `DTSTART:${dtStart}`,
-    `DTEND:${dtEnd}`,
+    `DTSTART;TZID=America/Mexico_City:${dtStart}`,
+    `DTEND;TZID=America/Mexico_City:${dtEnd}`,
     `SUMMARY:${escapeIcsText(apt.title)}`,
     `LOCATION:${escapeIcsText(apt.location || 'Por confirmar')}`,
     `DESCRIPTION:${escapeIcsText(descriptionLines)}`,
@@ -69,6 +69,18 @@ function buildVEvent(apt: VisitAppointment): string {
   ].join('\r\n');
 }
 
+const MEXICO_CITY_VTIMEZONE = [
+  'BEGIN:VTIMEZONE',
+  'TZID:America/Mexico_City',
+  'BEGIN:STANDARD',
+  'DTSTART:19700101T000000',
+  'TZOFFSETFROM:-0600',
+  'TZOFFSETTO:-0600',
+  'TZNAME:CST',
+  'END:STANDARD',
+  'END:VTIMEZONE',
+].join('\r\n');
+
 export function buildAppointmentsIcs(appointments: VisitAppointment[]): string {
   const events = appointments.map(buildVEvent).join('\r\n');
   return [
@@ -77,6 +89,8 @@ export function buildAppointmentsIcs(appointments: VisitAppointment[]): string {
     'PRODID:-//Mujer Inmobiliaria y Asociadas//Agenda de Visitas//ES',
     'CALSCALE:GREGORIAN',
     'METHOD:PUBLISH',
+    'X-WR-TIMEZONE:America/Mexico_City',
+    MEXICO_CITY_VTIMEZONE,
     events,
     'END:VCALENDAR',
   ].join('\r\n');

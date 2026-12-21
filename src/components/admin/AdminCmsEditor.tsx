@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { Check, MessageCircle, Plus, RotateCcw, Trash2, Upload } from 'lucide-react';
 import { SiteContent } from '../../types/portal';
+import { TRASPASO_GIROS } from '../../data/properties';
 import { buildWhatsAppHref } from '../WhatsAppButton';
-import { compressImageFile, sanitizeImageUrl } from '../../lib/imageUtils';
+import { sanitizeImageUrl, uploadPortalMedia } from '../../lib/imageUtils';
 
 interface AdminCmsEditorProps {
   content: SiteContent;
@@ -10,7 +11,7 @@ interface AdminCmsEditorProps {
   onResetDefaults: () => Promise<void>;
 }
 
-type CmsTab = 'secciones' | 'portada' | 'nosotras' | 'servicios' | 'contacto' | 'whatsapp';
+type CmsTab = 'secciones' | 'portada' | 'nosotras' | 'servicios' | 'contacto' | 'whatsapp' | 'catalogos';
 
 export const AdminCmsEditor: React.FC<AdminCmsEditorProps> = ({
   content,
@@ -23,10 +24,18 @@ export const AdminCmsEditor: React.FC<AdminCmsEditorProps> = ({
   const [savedNotice, setSavedNotice] = useState(false);
   const [saveError, setSaveError] = useState('');
   const [confirmReset, setConfirmReset] = useState(false);
+  const [heroPreviewError, setHeroPreviewError] = useState(false);
+  const [newGiro, setNewGiro] = useState('');
+
+  const isDirty = JSON.stringify(draft) !== JSON.stringify(content);
 
   useEffect(() => {
     setDraft(content);
   }, [content]);
+
+  useEffect(() => {
+    setHeroPreviewError(false);
+  }, [draft.heroImage]);
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -72,11 +81,11 @@ export const AdminCmsEditor: React.FC<AdminCmsEditorProps> = ({
     if (!file) return;
     setSaveError('');
     try {
-      const compressed = await compressImageFile(file);
+      const uploaded = await uploadPortalMedia(file, 'cover');
       setDraft((prev) => ({
         ...prev,
-        heroImage: compressed,
-        heroGallery: [compressed, ...(prev.heroGallery ?? []).filter((u) => u !== compressed)],
+        heroImage: uploaded,
+        heroGallery: [uploaded, ...(prev.heroGallery ?? []).filter((u) => u !== uploaded)],
       }));
     } catch (err) {
       setSaveError(err instanceof Error ? err.message : 'No se pudo cargar la imagen.');
@@ -107,6 +116,7 @@ export const AdminCmsEditor: React.FC<AdminCmsEditorProps> = ({
               { id: 'servicios', label: 'Servicios, Inmuebles y Traspasos' },
               { id: 'contacto', label: 'Contacto y Datos' },
               { id: 'whatsapp', label: 'Botón WhatsApp' },
+              { id: 'catalogos', label: 'Giros, Equipo y Privacidad' },
             ] as { id: CmsTab; label: string }[]
           ).map((tab) => (
             <button
@@ -169,6 +179,11 @@ export const AdminCmsEditor: React.FC<AdminCmsEditorProps> = ({
             </button>
           )}
 
+          {isDirty && !saving && (
+            <span className="text-[11px] font-semibold text-[#B45309]">
+              Cambios sin guardar
+            </span>
+          )}
           <button
             type="submit"
             disabled={saving}
@@ -267,12 +282,20 @@ export const AdminCmsEditor: React.FC<AdminCmsEditorProps> = ({
               </div>
 
               {draft.heroImage && (
-                <div className="border border-[#E6E2E8] bg-[#F9F8FA] overflow-hidden h-44">
-                  <img
-                    src={draft.heroImage}
-                    alt="Vista previa de portada"
-                    className="w-full h-full object-cover"
-                  />
+                <div className="border border-[#E6E2E8] bg-[#F9F8FA] overflow-hidden h-44 flex items-center justify-center">
+                  {!heroPreviewError ? (
+                    <img
+                      src={draft.heroImage}
+                      alt="Vista previa de portada"
+                      referrerPolicy="no-referrer"
+                      onError={() => setHeroPreviewError(true)}
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    <p className="text-xs text-[#57534E] px-4 text-center">
+                      No se pudo cargar la vista previa de esta imagen. Verifica la URL o sube un archivo.
+                    </p>
+                  )}
                 </div>
               )}
 
@@ -428,13 +451,18 @@ export const AdminCmsEditor: React.FC<AdminCmsEditorProps> = ({
                     desc: 'Catálogo independiente de traspasos comerciales con filtros avanzados.',
                   },
                   {
+                    key: 'equipo',
+                    label: 'Sección Equipo / Asesoras',
+                    desc: 'Muestra públicamente a las asesoras activas con foto y contacto.',
+                  },
+                  {
                     key: 'contacto',
                     label: 'Sección Contacto',
                     desc: 'Datos de oficina y formulario de solicitud de asesoría.',
                   },
                 ] as { key: keyof SiteContent['sectionsEnabled']; label: string; desc: string }[]
               ).map((sec) => {
-                const active = draft.sectionsEnabled[sec.key];
+                const active = draft.sectionsEnabled[sec.key] !== false;
                 return (
                   <div key={sec.key} className="py-3.5 flex items-center justify-between gap-4">
                     <div className="min-w-0">
@@ -1206,6 +1234,137 @@ export const AdminCmsEditor: React.FC<AdminCmsEditorProps> = ({
           </div>
         </div>
       )}
+
+      {/* Tab 7: Giros dinámicos, Equipo y Aviso de Privacidad */}
+      {activeTab === 'catalogos' && (
+        <div className="space-y-6">
+          <div className="bg-white border border-[#E6E2E8] p-5 sm:p-6 space-y-4">
+            <h3 className="font-sans text-sm font-semibold text-[#161513]">
+              Sección pública de Equipo / Asesoras
+            </h3>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div>
+                <label className="block text-xs text-[#57534E] mb-1">Etiqueta superior</label>
+                <input
+                  type="text"
+                  value={draft.teamKicker ?? 'Nuestro Equipo'}
+                  onChange={(e) => setDraft({ ...draft, teamKicker: e.target.value })}
+                  className="w-full px-3 py-2 text-xs bg-[#F9F8FA] border border-[#E6E2E8]"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block text-xs text-[#57534E] mb-1">Titular</label>
+                <input
+                  type="text"
+                  value={draft.teamHeading ?? 'Asesoras certificadas a tu lado'}
+                  onChange={(e) => setDraft({ ...draft, teamHeading: e.target.value })}
+                  className="w-full px-3 py-2 text-xs bg-[#F9F8FA] border border-[#E6E2E8]"
+                />
+              </div>
+              <div className="sm:col-span-3">
+                <label className="block text-xs text-[#57534E] mb-1">Subtítulo descriptivo</label>
+                <textarea
+                  rows={2}
+                  value={
+                    draft.teamSubtitle ??
+                    'Especialistas en patrimonio residencial, terrenos de inversión y traspasos comerciales con atención personalizada y discreta.'
+                  }
+                  onChange={(e) => setDraft({ ...draft, teamSubtitle: e.target.value })}
+                  className="w-full px-3 py-2 text-xs bg-[#F9F8FA] border border-[#E6E2E8]"
+                />
+              </div>
+            </div>
+          </div>
+
+          <div className="bg-white border border-[#E6E2E8] p-5 sm:p-6 space-y-4">
+            <div>
+              <h3 className="font-sans text-sm font-semibold text-[#161513]">
+                Catálogo dinámico de giros para Traspasos
+              </h3>
+              <p className="text-xs text-[#57534E] mt-0.5">
+                Estos giros aparecerán en el editor de traspasos y en el formulario de consignación.
+              </p>
+            </div>
+            <div className="flex gap-2 max-w-md">
+              <input
+                type="text"
+                value={newGiro}
+                onChange={(e) => setNewGiro(e.target.value)}
+                placeholder="Ej. Pet shop / Veterinaria"
+                className="flex-1 px-3 py-2 text-xs bg-[#F9F8FA] border border-[#E6E2E8]"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  const val = newGiro.trim();
+                  if (!val) return;
+                  const current =
+                    draft.traspasoGiros && draft.traspasoGiros.length > 0
+                      ? draft.traspasoGiros
+                      : TRASPASO_GIROS;
+                  if (current.includes(val)) return;
+                  setDraft({ ...draft, traspasoGiros: [...current, val] });
+                  setNewGiro('');
+                }}
+                className="px-3.5 py-2 border border-[#892B84] text-[#892B84] text-xs font-semibold hover:bg-[#892B84] hover:text-white inline-flex items-center gap-1 cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Agregar</span>
+              </button>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+              {(draft.traspasoGiros && draft.traspasoGiros.length > 0
+                ? draft.traspasoGiros
+                : TRASPASO_GIROS
+              ).map((g) => (
+                <div
+                  key={g}
+                  className="flex items-center justify-between gap-2 px-3 py-2 bg-[#F9F8FA] border border-[#E6E2E8] text-xs"
+                >
+                  <span className="truncate">{g}</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const current =
+                        draft.traspasoGiros && draft.traspasoGiros.length > 0
+                          ? draft.traspasoGiros
+                          : TRASPASO_GIROS;
+                      if (current.length <= 1) return;
+                      setDraft({
+                        ...draft,
+                        traspasoGiros: current.filter((item) => item !== g),
+                      });
+                    }}
+                    aria-label={`Quitar giro ${g}`}
+                    className="text-[#57534E] hover:text-[#DC2626] cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div className="bg-white border border-[#E6E2E8] p-5 sm:p-6 space-y-3">
+            <div>
+              <h3 className="font-sans text-sm font-semibold text-[#161513]">
+                Aviso de Privacidad (LFPDPPP)
+              </h3>
+              <p className="text-xs text-[#57534E] mt-0.5">
+                Deja vacío para mostrar el aviso institucional predeterminado.
+              </p>
+            </div>
+            <textarea
+              rows={8}
+              value={draft.privacyNoticeText ?? ''}
+              onChange={(e) => setDraft({ ...draft, privacyNoticeText: e.target.value })}
+              placeholder="Personaliza aquí el texto completo de tu Aviso de Privacidad..."
+              className="w-full px-3 py-2 text-xs bg-[#F9F8FA] border border-[#E6E2E8] leading-relaxed focus:outline-none focus:border-[#892B84]"
+            />
+          </div>
+        </div>
+      )}
     </form>
   );
 };
+

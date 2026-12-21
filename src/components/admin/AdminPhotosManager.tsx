@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Check, Image as ImageIcon, Plus, Star, Trash2, Upload } from 'lucide-react';
 import { PropertyListing, SiteContent, TraspasoListing } from '../../types/portal';
-import { compressImageFile, sanitizeImageUrl } from '../../lib/imageUtils';
+import { sanitizeImageUrl, uploadPortalMedia } from '../../lib/imageUtils';
 
 interface AdminPhotosManagerProps {
   siteContent: SiteContent;
@@ -58,10 +58,10 @@ export const AdminPhotosManager: React.FC<AdminPhotosManagerProps> = ({
     if (!files || files.length === 0) return;
     setCoverError('');
     try {
-      const compressedList = await Promise.all(
-        Array.from(files).map((file) => compressImageFile(file))
+      const uploadedList = await Promise.all(
+        Array.from(files).map((file) => uploadPortalMedia(file, 'cover'))
       );
-      setHeroGallery((prev) => [...compressedList, ...prev]);
+      setHeroGallery((prev) => [...uploadedList, ...prev]);
     } catch (err) {
       setCoverError(err instanceof Error ? err.message : 'No se pudo procesar la imagen.');
     }
@@ -153,7 +153,7 @@ export const AdminPhotosManager: React.FC<AdminPhotosManagerProps> = ({
     if (!files || files.length === 0) return;
     try {
       const uploaded = await Promise.all(
-        Array.from(files).map((file) => compressImageFile(file))
+        Array.from(files).map((file) => uploadPortalMedia(file, 'properties'))
       );
       const baseGallery = prop.gallery && prop.gallery.length > 0 ? prop.gallery : [prop.image];
       await updatePropertyGallery(prop, [...baseGallery, ...uploaded]);
@@ -194,7 +194,7 @@ export const AdminPhotosManager: React.FC<AdminPhotosManagerProps> = ({
     if (!files || files.length === 0) return;
     try {
       const uploaded = await Promise.all(
-        Array.from(files).map((file) => compressImageFile(file))
+        Array.from(files).map((file) => uploadPortalMedia(file, 'traspasos'))
       );
       const baseGallery = trasp.gallery && trasp.gallery.length > 0 ? trasp.gallery : [trasp.image];
       await updateTraspasoGallery(trasp, [...baseGallery, ...uploaded]);

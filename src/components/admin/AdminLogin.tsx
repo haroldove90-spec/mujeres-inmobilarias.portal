@@ -7,9 +7,10 @@ import { BrandLogo } from '../BrandLogo';
 interface AdminLoginProps {
   onLogin: (session: AdminSession) => void;
   onBackToPortal: () => void;
+  notice?: string;
 }
 
-export const AdminLogin: React.FC<AdminLoginProps> = ({ onLogin, onBackToPortal }) => {
+export const AdminLogin: React.FC<AdminLoginProps> = ({ onLogin, onBackToPortal, notice }) => {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -63,6 +64,12 @@ export const AdminLogin: React.FC<AdminLoginProps> = ({ onLogin, onBackToPortal 
             </h1>
           </div>
         </div>
+
+        {notice && (
+          <div className="p-3 bg-[#FFFBEB] border border-[#FDE68A] text-xs text-[#92400E]">
+            {notice}
+          </div>
+        )}
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>

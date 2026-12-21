@@ -4,8 +4,12 @@ import {
   Building2,
   Calendar,
   Check,
+  ClipboardList,
+  Download,
   Edit3,
+  FileLock2,
   FileText,
+  History,
   Image as ImageIcon,
   Inbox,
   LayoutDashboard,
@@ -13,9 +17,11 @@ import {
   Mail,
   MapPin,
   Menu,
+  MessageCircle,
   Phone,
   Plus,
   Search,
+  ShieldCheck,
   Star,
   Store,
   Trash2,
@@ -27,8 +33,10 @@ import {
 import {
   AdminSession,
   Advisor,
+  ConsignmentRecord,
   LeadRecord,
   LeadStatus,
+  ListingDocument,
   OperationType,
   PropertyListing,
   PropertyStatus,
@@ -37,16 +45,27 @@ import {
   TraspasoStatus,
   VisitAppointment,
 } from '../../types/portal';
-import { TRASPASO_GIROS, formatMxn } from '../../data/properties';
+import { HERO_IMAGE, TRASPASO_GIROS, formatMxn } from '../../data/properties';
 import { formatReadableDate } from '../../lib/calendarUtils';
-import { compressImageFile, getInitials, sanitizeImageUrl } from '../../lib/imageUtils';
+import { downloadCsv } from '../../lib/csvUtils';
+import {
+  getInitials,
+  sanitizeImageUrl,
+  sanitizePhoneForTel,
+  uploadPortalMedia,
+} from '../../lib/imageUtils';
 import { BrandLogo } from '../BrandLogo';
+import { buildWhatsAppHref } from '../WhatsAppButton';
 import { PropertyEditorModal } from './PropertyEditorModal';
 import { TraspasoEditorModal } from './TraspasoEditorModal';
 import { AdminCmsEditor } from './AdminCmsEditor';
 import { AdminAgenda } from './AdminAgenda';
 import { AdminPhotosManager } from './AdminPhotosManager';
 import { AdminProfile, AdminProfileUpdates } from './AdminProfile';
+import { AdminConsignments } from './AdminConsignments';
+import { AdminDocuments } from './AdminDocuments';
+import { AdminUsersManager } from './AdminUsersManager';
+import { AdminAuditLog } from './AdminAuditLog';
 
 type AdminView =
   | 'overview'
@@ -55,8 +74,12 @@ type AdminView =
   | 'properties'
   | 'traspasos'
   | 'leads'
+  | 'consignments'
+  | 'documents'
   | 'advisors'
+  | 'users'
   | 'cms'
+  | 'audit'
   | 'profile';
 
 interface AdminDashboardProps {
@@ -66,6 +89,8 @@ interface AdminDashboardProps {
   advisors: Advisor[];
   leads: LeadRecord[];
   appointments: VisitAppointment[];
+  consignments: ConsignmentRecord[];
+  documents: ListingDocument[];
   siteContent: SiteContent;
   onBackToPortal: () => void;
   onLogout: () => void;
@@ -76,10 +101,15 @@ interface AdminDashboardProps {
   onSaveTraspaso: (traspaso: TraspasoListing) => Promise<void>;
   onDeleteTraspaso: (id: string) => Promise<void>;
   onUpdateLead: (lead: LeadRecord) => Promise<void>;
+  onDeleteLead: (id: string) => Promise<void>;
   onSaveAdvisor: (advisor: Advisor) => Promise<void>;
-  onDeleteAdvisor: (id: string) => Promise<void>;
+  onDeleteAdvisor: (id: string, reassignToId?: string) => Promise<void>;
   onSaveAppointment: (appointment: VisitAppointment) => Promise<void>;
   onDeleteAppointment: (id: string) => Promise<void>;
+  onUpdateConsignment: (item: ConsignmentRecord) => Promise<void>;
+  onDeleteConsignment: (id: string) => Promise<void>;
+  onSaveDocument: (doc: ListingDocument) => Promise<void>;
+  onDeleteDocument: (id: string) => Promise<void>;
   onSaveSiteContent: (content: SiteContent) => Promise<void>;
   onResetDefaults: () => Promise<void>;
 }
@@ -115,6 +145,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   advisors,
   leads,
   appointments,
+  consignments,
+  documents,
   siteContent,
   onBackToPortal,
   onLogout,
@@ -125,10 +157,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   onSaveTraspaso,
   onDeleteTraspaso,
   onUpdateLead,
+  onDeleteLead,
   onSaveAdvisor,
   onDeleteAdvisor,
   onSaveAppointment,
   onDeleteAppointment,
+  onUpdateConsignment,
+  onDeleteConsignment,
+  onSaveDocument,
+  onDeleteDocument,
   onSaveSiteContent,
   onResetDefaults,
 }) => {
@@ -181,16 +218,34 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [advSaving, setAdvSaving] = useState(false);
   const [advError, setAdvError] = useState('');
   const [confirmDeleteAdvId, setConfirmDeleteAdvId] = useState<string | null>(null);
+  const [reassignAdvisorId, setReassignAdvisorId] = useState<string>('');
+  const [confirmDeleteLeadId, setConfirmDeleteLeadId] = useState<string | null>(null);
+
+  const activeGiros =
+    siteContent.traspasoGiros && siteContent.traspasoGiros.length > 0
+      ? siteContent.traspasoGiros
+      : TRASPASO_GIROS;
 
   const metrics = useMemo(() => {
-    const active = properties.filter((p) => p.status !== 'Oculta').length;
-    const activeTraspasos = traspasos.filter((t) => t.status !== 'Oculto').length;
+    const active = properties.filter((p) => p.status === 'Disponible').length;
+    const totalVisible = properties.filter((p) => p.status !== 'Oculta').length;
+    const activeTraspasos = traspasos.filter((t) => t.status === 'Disponible').length;
+    const totalVisibleTraspasos = traspasos.filter((t) => t.status !== 'Oculto').length;
     const scheduledVisits = appointments.filter(
       (a) => a.status === 'Programada' || a.status === 'Confirmada'
     ).length;
     const newLeads = leads.filter((l) => l.status === 'Nuevo').length;
-    return { active, activeTraspasos, scheduledVisits, newLeads };
-  }, [properties, traspasos, leads, appointments]);
+    const newConsignments = consignments.filter((c) => c.status === 'Nueva').length;
+    return {
+      active,
+      totalVisible,
+      activeTraspasos,
+      totalVisibleTraspasos,
+      scheduledVisits,
+      newLeads,
+      newConsignments,
+    };
+  }, [properties, traspasos, leads, appointments, consignments]);
 
   const filteredProps = useMemo(() => {
     const q = propQuery.trim().toLowerCase();
@@ -270,8 +325,22 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       { id: 'properties', label: 'Inmuebles y precios', icon: <Building2 className="w-4 h-4" /> },
       { id: 'traspasos', label: 'Traspasos comerciales', icon: <Store className="w-4 h-4" /> },
       { id: 'leads', label: 'Prospectos y visitas', icon: <Inbox className="w-4 h-4" /> },
+      { id: 'consignments', label: 'Consignaciones', icon: <ClipboardList className="w-4 h-4" /> },
+      { id: 'documents', label: 'Expedientes y NDA', icon: <FileLock2 className="w-4 h-4" /> },
       { id: 'advisors', label: 'Asesoras', icon: <Users className="w-4 h-4" /> },
+      {
+        id: 'users',
+        label: 'Usuarios y accesos',
+        icon: <ShieldCheck className="w-4 h-4" />,
+        adminOnly: true,
+      },
       { id: 'cms', label: 'Contenidos del portal', icon: <FileText className="w-4 h-4" /> },
+      {
+        id: 'audit',
+        label: 'Bitácora',
+        icon: <History className="w-4 h-4" />,
+        adminOnly: true,
+      },
       { id: 'profile', label: 'Mi Perfil', icon: <User className="w-4 h-4" /> },
     ];
 
@@ -357,8 +426,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     if (!file) return;
     setAdvError('');
     try {
-      const compressed = await compressImageFile(file, 600, 0.85);
-      setAdvAvatarUrl(compressed);
+      const uploaded = await uploadPortalMedia(file, 'avatars', 600, 0.85);
+      setAdvAvatarUrl(uploaded);
     } catch (err) {
       setAdvError(err instanceof Error ? err.message : 'No se pudo procesar la foto.');
     }
@@ -447,6 +516,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       {metrics.scheduledVisits}
                     </span>
                   )}
+                  {item.id === 'consignments' && metrics.newConsignments > 0 && (
+                    <span
+                      className={`font-mono text-[11px] tabular-nums ${
+                        active ? 'text-white/90' : 'text-[#892B84] font-semibold'
+                      }`}
+                    >
+                      {metrics.newConsignments}
+                    </span>
+                  )}
                 </button>
               );
             })}
@@ -514,26 +592,75 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   <X className="w-4 h-4" />
                 </button>
               </div>
-              <nav className="p-3 space-y-1">
-                {visibleNavItems.map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => {
-                      setView(item.id);
-                      setSidebarOpen(false);
-                    }}
-                    className={`w-full flex items-center gap-2.5 px-3 py-2.5 text-xs font-medium ${
-                      view === item.id ? 'bg-[#892B84] text-white' : 'text-[#57534E]'
-                    }`}
-                  >
-                    {item.icon}
-                    <span>{item.label}</span>
-                  </button>
-                ))}
+              <nav className="p-3 space-y-1 overflow-y-auto">
+                {visibleNavItems.map((item) => {
+                  const active = view === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => {
+                        setView(item.id);
+                        setSidebarOpen(false);
+                      }}
+                      className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 text-xs font-medium ${
+                        active ? 'bg-[#892B84] text-white' : 'text-[#57534E]'
+                      }`}
+                    >
+                      <span className="inline-flex items-center gap-2.5 truncate">
+                        {item.icon}
+                        <span>{item.label}</span>
+                      </span>
+                      {item.id === 'leads' && metrics.newLeads > 0 && (
+                        <span className={`font-mono text-[11px] ${active ? 'text-white' : 'text-[#892B84] font-semibold'}`}>
+                          {metrics.newLeads}
+                        </span>
+                      )}
+                      {item.id === 'agenda' && metrics.scheduledVisits > 0 && (
+                        <span className={`font-mono text-[11px] ${active ? 'text-white' : 'text-[#892B84] font-semibold'}`}>
+                          {metrics.scheduledVisits}
+                        </span>
+                      )}
+                      {item.id === 'consignments' && metrics.newConsignments > 0 && (
+                        <span className={`font-mono text-[11px] ${active ? 'text-white' : 'text-[#892B84] font-semibold'}`}>
+                          {metrics.newConsignments}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
               </nav>
             </div>
-            <div className="p-4 border-t border-[#E6E2E8]">
+            <div className="p-4 border-t border-[#E6E2E8] space-y-3">
+              <button
+                type="button"
+                onClick={() => {
+                  setView('profile');
+                  setSidebarOpen(false);
+                }}
+                className="w-full text-left flex items-center gap-2.5 p-1.5 -mx-1.5 hover:bg-[#F9F8FA]"
+              >
+                <div className="w-9 h-9 shrink-0 border border-[#E6E2E8] bg-[#F9F5F9] overflow-hidden flex items-center justify-center">
+                  {sessionAvatar ? (
+                    <img
+                      src={sessionAvatar}
+                      alt={session.name}
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    <span className="font-editorial text-xs font-medium text-[#892B84]">
+                      {getInitials(session.name)}
+                    </span>
+                  )}
+                </div>
+                <div className="min-w-0 text-xs">
+                  <p className="font-semibold text-[#161513] truncate">{session.name}</p>
+                  <p className="text-[10px] uppercase tracking-[0.14em] text-[#892B84] font-semibold">
+                    {session.role} · Perfil
+                  </p>
+                </div>
+              </button>
               <button
                 type="button"
                 onClick={onLogout}
@@ -579,31 +706,32 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               <span className="hidden sm:inline">Ver portal público</span>
               <span className="sm:hidden">Portal</span>
             </button>
-            {view === 'traspasos' ? (
-              <button
-                type="button"
-                onClick={() => {
-                  setEditorTraspaso(null);
-                  setTraspEditorOpen(true);
-                }}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-[#892B84] text-white text-xs font-semibold hover:bg-[#6E206A] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>Nuevo traspaso</span>
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => {
-                  setEditorProperty(null);
-                  setEditorOpen(true);
-                }}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-[#892B84] text-white text-xs font-semibold hover:bg-[#6E206A] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>Nuevo inmueble</span>
-              </button>
-            )}
+            {(view === 'traspasos' || view === 'properties' || view === 'overview') &&
+              (view === 'traspasos' ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditorTraspaso(null);
+                    setTraspEditorOpen(true);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-[#892B84] text-white text-xs font-semibold hover:bg-[#6E206A] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Nuevo traspaso</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditorProperty(null);
+                    setEditorOpen(true);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-[#892B84] text-white text-xs font-semibold hover:bg-[#6E206A] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Nuevo inmueble</span>
+                </button>
+              ))}
           </div>
         </header>
 
@@ -626,15 +754,21 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             <>
               <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
                 <div className="bg-white border border-[#E6E2E8] p-5">
-                  <p className="text-xs text-[#57534E]">Inmuebles visibles</p>
+                  <p className="text-xs text-[#57534E]">Inmuebles disponibles</p>
                   <p className="mt-2 font-mono text-2xl font-medium text-[#161513] tabular-nums">
                     {metrics.active}
                   </p>
+                  <p className="mt-1 text-[11px] text-[#78716C] tabular-nums">
+                    {metrics.totalVisible} visibles en total
+                  </p>
                 </div>
                 <div className="bg-white border border-[#E6E2E8] p-5">
-                  <p className="text-xs text-[#57534E]">Traspasos activos</p>
+                  <p className="text-xs text-[#57534E]">Traspasos disponibles</p>
                   <p className="mt-2 font-mono text-2xl font-medium text-[#161513] tabular-nums">
                     {metrics.activeTraspasos}
+                  </p>
+                  <p className="mt-1 text-[11px] text-[#78716C] tabular-nums">
+                    {metrics.totalVisibleTraspasos} visibles en total
                   </p>
                 </div>
                 <div className="bg-white border border-[#E6E2E8] p-5">
@@ -648,6 +782,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   <p className="mt-2 font-mono text-2xl font-medium text-[#892B84] tabular-nums">
                     {metrics.newLeads}
                   </p>
+                  {metrics.newConsignments > 0 && (
+                    <p className="mt-1 text-[11px] text-[#892B84] font-medium tabular-nums">
+                      + {metrics.newConsignments} consignaciones
+                    </p>
+                  )}
                 </div>
               </div>
 
@@ -879,9 +1018,35 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   </select>
                 </div>
 
-                <span className="font-mono text-xs text-[#57534E] tabular-nums">
-                  {filteredProps.length} resultados
-                </span>
+                <div className="flex items-center gap-3">
+                  <span className="font-mono text-xs text-[#57534E] tabular-nums">
+                    {filteredProps.length} resultados
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      downloadCsv(
+                        'inmuebles-mujer-inmobiliaria',
+                        ['Folio', 'Título', 'Operación', 'Categoría', 'Estado', 'Zona', 'Precio MXN', 'Estatus', 'Asesora'],
+                        filteredProps.map((p) => [
+                          p.folio,
+                          p.title,
+                          p.operation,
+                          p.category,
+                          p.state,
+                          p.zone,
+                          p.priceMxn,
+                          p.status,
+                          p.advisor.name,
+                        ])
+                      )
+                    }
+                    className="inline-flex items-center gap-1.5 px-3 py-2 border border-[#E6E2E8] bg-white text-xs font-semibold text-[#161513] hover:border-[#892B84] hover:text-[#892B84] cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>CSV</span>
+                  </button>
+                </div>
               </div>
 
               {/* High-Density Data Table */}
@@ -1152,6 +1317,32 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   <span className="font-mono text-xs text-[#57534E] tabular-nums">
                     {filteredTraspasos.length} traspasos
                   </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      downloadCsv(
+                        'traspasos-mujer-inmobiliaria',
+                        ['Folio', 'Título', 'Giro', 'Estado', 'Zona', 'Traspaso MXN', 'Renta MXN', 'Ventas MXN', 'Utilidad MXN', 'Estatus', 'Vistas'],
+                        filteredTraspasos.map((t) => [
+                          t.folio,
+                          t.title,
+                          t.giro,
+                          t.state,
+                          t.zone,
+                          t.priceMxn,
+                          t.monthlyRentMxn,
+                          t.monthlySalesMxn,
+                          t.monthlyNetProfitMxn,
+                          t.status,
+                          t.viewsCount,
+                        ])
+                      )
+                    }
+                    className="inline-flex items-center gap-1.5 px-3 py-2 border border-[#E6E2E8] bg-white text-xs font-semibold text-[#161513] hover:border-[#892B84] hover:text-[#892B84] cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>CSV</span>
+                  </button>
                   <button
                     type="button"
                     onClick={() => {
@@ -1427,7 +1618,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   </div>
                   <select
                     value={leadStatusFilter}
-                    onChange={(e) => setLeadStatusFilter(e.target.value as 'Todos' | LeadStatus)}
+                    onChange={(e) => {
+                      if (notesDirty && activeLead) {
+                        void handleSaveLeadNotes();
+                      }
+                      setLeadStatusFilter(e.target.value as 'Todos' | LeadStatus);
+                    }}
                     className="px-3 py-2 text-xs bg-[#F9F8FA] border border-[#E6E2E8] focus:outline-none focus:border-[#892B84]"
                   >
                     <option value="Todos">Todos los estatus</option>
@@ -1438,9 +1634,36 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     ))}
                   </select>
                 </div>
-                <span className="font-mono text-xs text-[#57534E] tabular-nums">
-                  {filteredLeads.length} prospectos
-                </span>
+                <div className="flex items-center gap-3">
+                  <span className="font-mono text-xs text-[#57534E] tabular-nums">
+                    {filteredLeads.length} prospectos
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      downloadCsv(
+                        'prospectos-mujer-inmobiliaria',
+                        ['Nombre', 'Correo', 'Teléfono', 'Interés', 'Origen', 'Folio', 'Estatus', 'Asesora', 'Fecha', 'Notas'],
+                        filteredLeads.map((l) => [
+                          l.name,
+                          l.email,
+                          l.phone,
+                          l.intent,
+                          l.source,
+                          l.propertyFolio ?? '',
+                          l.status,
+                          l.assignedAdvisor,
+                          new Date(l.createdAt).toLocaleDateString('es-MX'),
+                          l.internalNotes || l.notes,
+                        ])
+                      )
+                    }
+                    className="inline-flex items-center gap-1.5 px-3 py-2 border border-[#E6E2E8] bg-white text-xs font-semibold text-[#161513] hover:border-[#892B84] hover:text-[#892B84] cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>CSV</span>
+                  </button>
+                </div>
               </div>
 
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
@@ -1452,7 +1675,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         <button
                           key={lead.id}
                           type="button"
-                          onClick={() => setSelectedLeadId(lead.id)}
+                          onClick={() => {
+                            if (notesDirty && activeLead && activeLead.id !== lead.id) {
+                              void handleSaveLeadNotes();
+                            }
+                            setSelectedLeadId(lead.id);
+                          }}
                           className={`w-full text-left px-5 py-4 flex items-center justify-between gap-4 transition-colors cursor-pointer ${
                             isSelected ? 'bg-[#F9F5F9]' : 'hover:bg-[#F9F8FA]'
                           }`}
@@ -1494,16 +1722,62 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 <div className="lg:col-span-5 bg-white border border-[#E6E2E8] p-5 sm:p-6 space-y-5">
                   {activeLead ? (
                     <>
-                      <div className="pb-4 border-b border-[#E6E2E8]">
-                        <p className="text-[11px] uppercase tracking-[0.16em] text-[#892B84] font-semibold">
-                          Detalle de solicitud
-                        </p>
-                        <h3 className="mt-1 text-xl font-medium text-[#161513]">
-                          {activeLead.name}
-                        </h3>
-                        <p className="mt-1 text-xs text-[#57534E]">
-                          {activeLead.email} · {activeLead.phone}
-                        </p>
+                      <div className="pb-4 border-b border-[#E6E2E8] flex items-start justify-between gap-3">
+                        <div className="min-w-0">
+                          <p className="text-[11px] uppercase tracking-[0.16em] text-[#892B84] font-semibold">
+                            Detalle de solicitud
+                          </p>
+                          <h3 className="mt-1 text-xl font-medium text-[#161513]">
+                            {activeLead.name}
+                          </h3>
+                          <p className="mt-1 text-xs text-[#57534E] break-all">
+                            {activeLead.email} · {activeLead.phone}
+                          </p>
+                        </div>
+                        {session.role === 'administradora' && (
+                          <div className="shrink-0">
+                            {confirmDeleteLeadId === activeLead.id ? (
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    setDashboardError('');
+                                    try {
+                                      await onDeleteLead(activeLead.id);
+                                      setConfirmDeleteLeadId(null);
+                                      setSelectedLeadId(null);
+                                    } catch (err) {
+                                      setDashboardError(
+                                        err instanceof Error
+                                          ? err.message
+                                          : 'No se pudo eliminar el prospecto.'
+                                      );
+                                    }
+                                  }}
+                                  className="px-2 py-1 bg-[#DC2626] text-white text-[11px] font-semibold cursor-pointer"
+                                >
+                                  Sí
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteLeadId(null)}
+                                  className="px-2 py-1 border border-[#E6E2E8] text-[11px] cursor-pointer"
+                                >
+                                  No
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteLeadId(activeLead.id)}
+                                aria-label="Eliminar prospecto"
+                                className="p-1.5 text-[#57534E] hover:text-[#DC2626] cursor-pointer"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            )}
+                          </div>
+                        )}
                       </div>
 
                       <div className="space-y-3 text-xs">
@@ -1575,8 +1849,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             onChange={async (e) => {
                               setDashboardError('');
                               try {
+                                const selectedAdv = advisors.find((a) => a.name === e.target.value);
                                 await onUpdateLead({
                                   ...activeLead,
+                                  advisorId: selectedAdv?.id,
                                   assignedAdvisor: e.target.value,
                                 });
                               } catch (err) {
@@ -1693,18 +1969,32 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           <Calendar className="w-3.5 h-3.5" />
                           <span>Agendar en calendario</span>
                         </button>
-                        <div className="grid grid-cols-2 gap-2">
+                        <div className="grid grid-cols-3 gap-2">
                           <a
-                            href={`mailto:${activeLead.email}?subject=Mujer%20Inmobiliaria%20-%20Seguimiento`}
-                            className="py-2 px-3 bg-[#892B84] text-white text-xs font-semibold text-center hover:bg-[#6E206A]"
+                            href={buildWhatsAppHref(
+                              activeLead.phone.replace(/\D/g, '').length === 10
+                                ? `52${activeLead.phone.replace(/\D/g, '')}`
+                                : activeLead.phone.replace(/\D/g, ''),
+                              `Hola ${activeLead.name}, te contactamos de Mujer Inmobiliaria & Asociadas sobre tu solicitud.`
+                            )}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="py-2 px-2 bg-[#F0FDF4] border border-[#16A34A]/40 text-[#15803D] hover:bg-[#16A34A] hover:text-white text-xs font-semibold text-center inline-flex items-center justify-center gap-1"
                           >
-                            Enviar correo
+                            <MessageCircle className="w-3.5 h-3.5" />
+                            <span>WhatsApp</span>
                           </a>
                           <a
-                            href={`tel:${activeLead.phone}`}
-                            className="py-2 px-3 border border-[#E6E2E8] text-xs font-semibold text-center text-[#161513] hover:border-[#892B84]"
+                            href={`mailto:${activeLead.email}?subject=Mujer%20Inmobiliaria%20-%20Seguimiento`}
+                            className="py-2 px-2 bg-[#892B84] text-white text-xs font-semibold text-center hover:bg-[#6E206A]"
                           >
-                            Llamar teléfono
+                            Correo
+                          </a>
+                          <a
+                            href={`tel:${sanitizePhoneForTel(activeLead.phone)}`}
+                            className="py-2 px-2 border border-[#E6E2E8] text-xs font-semibold text-center text-[#161513] hover:border-[#892B84]"
+                          >
+                            Llamar
                           </a>
                         </div>
                       </div>
@@ -1947,10 +2237,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 {advisors.map((adv) => {
                   const safePhoto = sanitizeImageUrl(adv.avatarUrl);
                   const assignedPropsCount = properties.filter(
-                    (p) => p.advisorId === adv.id || p.advisor.name === adv.name
+                    (p) => p.advisorId === adv.id
                   ).length;
                   const assignedTraspCount = traspasos.filter(
-                    (t) => t.advisorId === adv.id || t.advisor.name === adv.name
+                    (t) => t.advisorId === adv.id
                   ).length;
 
                   return (
@@ -2030,14 +2320,31 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         {session.role === 'administradora' && (
                           <div>
                             {confirmDeleteAdvId === adv.id ? (
-                              <div className="inline-flex items-center gap-2">
+                              <div className="flex flex-wrap items-center justify-end gap-2">
+                                {assignedPropsCount + assignedTraspCount > 0 && (
+                                  <select
+                                    value={reassignAdvisorId}
+                                    onChange={(e) => setReassignAdvisorId(e.target.value)}
+                                    className="px-2 py-1 text-[11px] bg-[#F9F8FA] border border-[#E6E2E8]"
+                                  >
+                                    <option value="">Reasignar a...</option>
+                                    {advisors
+                                      .filter((other) => other.id !== adv.id)
+                                      .map((other) => (
+                                        <option key={other.id} value={other.id}>
+                                          {other.name}
+                                        </option>
+                                      ))}
+                                  </select>
+                                )}
                                 <button
                                   type="button"
                                   onClick={async () => {
                                     setAdvError('');
                                     try {
-                                      await onDeleteAdvisor(adv.id);
+                                      await onDeleteAdvisor(adv.id, reassignAdvisorId || undefined);
                                       setConfirmDeleteAdvId(null);
+                                      setReassignAdvisorId('');
                                     } catch (err) {
                                       setAdvError(
                                         err instanceof Error
@@ -2052,7 +2359,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                 </button>
                                 <button
                                   type="button"
-                                  onClick={() => setConfirmDeleteAdvId(null)}
+                                  onClick={() => {
+                                    setConfirmDeleteAdvId(null);
+                                    setReassignAdvisorId('');
+                                  }}
                                   className="px-2.5 py-1 border border-[#E6E2E8] text-[11px] cursor-pointer"
                                 >
                                   Cancelar
@@ -2070,7 +2380,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                 {advisors.length > 1 && (
                                   <button
                                     type="button"
-                                    onClick={() => setConfirmDeleteAdvId(adv.id)}
+                                    onClick={() => {
+                                      const fallback = advisors.find((o) => o.id !== adv.id);
+                                      setReassignAdvisorId(fallback?.id ?? '');
+                                      setConfirmDeleteAdvId(adv.id);
+                                    }}
                                     aria-label={`Eliminar a ${adv.name}`}
                                     className="p-1.5 text-[#57534E] hover:text-[#DC2626] cursor-pointer"
                                   >
@@ -2087,6 +2401,136 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 })}
               </div>
             </div>
+          )}
+
+          {/* VIEW 4B: CONSIGNMENTS */}
+          {view === 'consignments' && (
+            <AdminConsignments
+              consignments={consignments}
+              isSuperAdmin={session.role === 'administradora'}
+              onUpdate={onUpdateConsignment}
+              onDelete={onDeleteConsignment}
+              onPromoteToListing={(item) => {
+                const defaultAdvisor = advisors[0] ?? {
+                  id: 'adv-default',
+                  name: session.name,
+                  role: session.jobTitle || 'Asesora Inmobiliaria',
+                  license: 'Certificación Vigente',
+                };
+                if (item.type === 'traspaso') {
+                  setEditorTraspaso({
+                    id: `trp-${Date.now()}`,
+                    folio: `TRP-${String(Date.now()).slice(-4)}`,
+                    title: item.title,
+                    giro: item.categoryOrGiro || activeGiros[0],
+                    state: item.state,
+                    zone: item.zone || 'Por confirmar',
+                    confidentialLocation: true,
+                    status: 'Disponible',
+                    featured: false,
+                    verified: false,
+                    urgent: false,
+                    documentVerified: false,
+                    priceMxn: item.expectedPriceMxn || 1000000,
+                    monthlyRentMxn: 0,
+                    monthlySalesMxn: 0,
+                    monthlyNetProfitMxn: 0,
+                    areaM2: 0,
+                    paybackMonths: 0,
+                    includesInventorySummary: '',
+                    employeesCount: 0,
+                    businessAgeYears: 0,
+                    operatingStatus: 'En operación activa',
+                    leaseRemainingYears: 0,
+                    leaseRenewalGuaranteed: true,
+                    securityDepositMonths: 2,
+                    guaranteeRequirement: '',
+                    alcoholLicense: 'No requerida / No',
+                    trademarkImpi: '',
+                    companyRfcClean: '',
+                    sanitaryNotice: '',
+                    description: item.description,
+                    transferReason: '',
+                    inventoryItems: [],
+                    image: HERO_IMAGE,
+                    gallery: [HERO_IMAGE],
+                    advisorId: defaultAdvisor.id,
+                    advisor: {
+                      name: defaultAdvisor.name,
+                      role: defaultAdvisor.role,
+                      license: defaultAdvisor.license,
+                    },
+                    sellerLabel: defaultAdvisor.name,
+                    viewsCount: 0,
+                    publishedAt: new Date().toISOString().slice(0, 10),
+                    updatedAt: new Date().toISOString(),
+                  });
+                  setTraspEditorOpen(true);
+                } else {
+                  setEditorProperty({
+                    id: `prop-${Date.now()}`,
+                    folio: `MIA-${String(Date.now()).slice(-4)}`,
+                    title: item.title,
+                    operation: item.categoryOrGiro.includes('Renta')
+                      ? 'Renta'
+                      : item.categoryOrGiro.includes('Terreno')
+                      ? 'Terreno'
+                      : 'Venta',
+                    category: item.categoryOrGiro.includes('Terreno')
+                      ? 'Terreno'
+                      : item.categoryOrGiro.includes('Corporativo')
+                      ? 'Corporativo'
+                      : 'Residencial',
+                    state: item.state,
+                    zone: item.zone || 'Por confirmar',
+                    priceMxn: item.expectedPriceMxn || 1000000,
+                    areaLandM2: 0,
+                    areaConstM2: 0,
+                    bedrooms: 0,
+                    bathrooms: 0,
+                    parking: 0,
+                    image: HERO_IMAGE,
+                    gallery: [HERO_IMAGE],
+                    status: 'Disponible',
+                    featured: false,
+                    legalStatus: 'En revisión documental',
+                    advisorId: defaultAdvisor.id,
+                    advisor: {
+                      name: defaultAdvisor.name,
+                      role: defaultAdvisor.role,
+                      license: defaultAdvisor.license,
+                    },
+                    highlights: [],
+                    description: item.description,
+                    updatedAt: new Date().toISOString(),
+                  });
+                  setEditorOpen(true);
+                }
+              }}
+            />
+          )}
+
+          {/* VIEW 4C: DOCUMENTS VAULT & NDA */}
+          {view === 'documents' && (
+            <AdminDocuments
+              documents={documents}
+              properties={properties}
+              traspasos={traspasos}
+              actorName={session.name}
+              isSuperAdmin={session.role === 'administradora'}
+              onSaveDocument={onSaveDocument}
+              onDeleteDocument={onDeleteDocument}
+            />
+          )}
+
+          {/* VIEW 4D: USERS & ACCESS (SUPER ADMIN ONLY) */}
+          {view === 'users' && session.role === 'administradora' && (
+            <AdminUsersManager adminToken={session.token} currentUserId={session.id} />
+          )}
+
+          {/* VIEW 4E: AUDIT LOG (SUPER ADMIN ONLY) */}
+          {view === 'audit' && session.role === 'administradora' && (
+            <AdminAuditLog adminToken={session.token} />
           )}
 
           {/* VIEW 5: CMS SITE CONTENT */}
@@ -2123,6 +2567,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         isOpen={traspEditorOpen}
         initialTraspaso={editorTraspaso}
         advisors={advisors}
+        giros={activeGiros}
         onClose={() => setTraspEditorOpen(false)}
         onSave={onSaveTraspaso}
       />

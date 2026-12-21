@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Bookmark, Building2, ArrowUpRight } from 'lucide-react';
 import { PropertyListing } from '../types/portal';
 import { formatMxn } from '../data/properties';
@@ -17,6 +17,10 @@ export const PropertyCard: React.FC<PropertyCardProps> = ({
   onSelect,
 }) => {
   const [imgError, setImgError] = useState(false);
+
+  useEffect(() => {
+    setImgError(false);
+  }, [property.image]);
 
   return (
     <article className="group bg-white border border-[#E6E2E8] flex flex-col transition-colors duration-200 hover:border-[#892B84]/50">
@@ -108,7 +112,7 @@ export const PropertyCard: React.FC<PropertyCardProps> = ({
             <span className="tabular-nums truncate min-w-0">
               {property.areaConstM2 > 0
                 ? `${property.areaConstM2} m² const. · ${property.bedrooms} Rec. · ${property.bathrooms} Baños`
-                : 'Macrolote urbanizado · Uso H2'}
+                : property.legalStatus || `${property.category} · ${property.operation}`}
             </span>
             <button
               type="button"

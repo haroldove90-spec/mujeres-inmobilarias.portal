@@ -6,26 +6,29 @@ import {
   TraspasoOperatingStatus,
   TraspasoStatus,
 } from '../../types/portal';
-import { MEXICAN_STATES, TRASPASO_GIROS, formatMxn } from '../../data/properties';
-import { compressImageFile, sanitizeImageUrl } from '../../lib/imageUtils';
+import { HERO_IMAGE, MEXICAN_STATES, TRASPASO_GIROS, formatMxn } from '../../data/properties';
+import { sanitizeImageUrl, uploadPortalMedia } from '../../lib/imageUtils';
 
 interface TraspasoEditorModalProps {
   isOpen: boolean;
   initialTraspaso: TraspasoListing | null;
   advisors: Advisor[];
+  giros?: string[];
   onClose: () => void;
   onSave: (traspaso: TraspasoListing) => Promise<void>;
 }
 
-const DEFAULT_TRASPASO_IMAGE = '/src/assets/images/prop_queretaro_campanario_1794951601828.jpg';
+const DEFAULT_TRASPASO_IMAGE = HERO_IMAGE;
 
 export const TraspasoEditorModal: React.FC<TraspasoEditorModalProps> = ({
   isOpen,
   initialTraspaso,
   advisors,
+  giros,
   onClose,
   onSave,
 }) => {
+  const availableGiros = giros && giros.length > 0 ? giros : TRASPASO_GIROS;
   const [folio, setFolio] = useState('');
   const [title, setTitle] = useState('');
   const [giro, setGiro] = useState(TRASPASO_GIROS[0]);
@@ -184,10 +187,10 @@ export const TraspasoEditorModal: React.FC<TraspasoEditorModalProps> = ({
     if (!files || files.length === 0) return;
     setError('');
     try {
-      const compressed = await Promise.all(
-        Array.from(files).map((file) => compressImageFile(file))
+      const uploaded = await Promise.all(
+        Array.from(files).map((file) => uploadPortalMedia(file, 'traspasos'))
       );
-      setGallery((prev) => [...prev, ...compressed]);
+      setGallery((prev) => [...prev, ...uploaded]);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'No se pudieron subir las fotos.');
     }
@@ -229,7 +232,8 @@ export const TraspasoEditorModal: React.FC<TraspasoEditorModalProps> = ({
       .map((line) => line.trim())
       .filter(Boolean);
 
-    const cleanGallery = gallery.length > 0 ? gallery : [DEFAULT_TRASPASO_IMAGE];
+    const sanitized = gallery.map((u) => sanitizeImageUrl(u)).filter(Boolean);
+    const cleanGallery = sanitized.length > 0 ? sanitized : [DEFAULT_TRASPASO_IMAGE];
     const finalPayback =
       paybackMonths.trim() && Number(paybackMonths) > 0 ? Number(paybackMonths) : autoPayback;
 
@@ -278,7 +282,7 @@ export const TraspasoEditorModal: React.FC<TraspasoEditorModalProps> = ({
         license: selectedAdvisor.license,
       },
       sellerLabel: sellerLabel.trim() || selectedAdvisor.name,
-      viewsCount: initialTraspaso?.viewsCount ?? 1,
+      viewsCount: initialTraspaso?.viewsCount ?? 0,
       publishedAt: initialTraspaso?.publishedAt ?? new Date().toISOString().slice(0, 10),
       updatedAt: new Date().toISOString(),
     };
@@ -347,7 +351,7 @@ export const TraspasoEditorModal: React.FC<TraspasoEditorModalProps> = ({
                 onChange={(e) => setGiro(e.target.value)}
                 className="w-full px-3 py-2 text-sm bg-[#F9F8FA] border border-[#E6E2E8] focus:outline-none focus:border-[#892B84]"
               >
-                {TRASPASO_GIROS.map((g) => (
+                {availableGiros.map((g) => (
                   <option key={g} value={g}>
                     {g}
                   </option>

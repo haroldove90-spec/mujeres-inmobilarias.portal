@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ArrowUpRight,
   Bookmark,
@@ -30,6 +30,10 @@ export const TraspasoCard: React.FC<TraspasoCardProps> = ({
   onSelect,
 }) => {
   const [imgError, setImgError] = useState(false);
+
+  useEffect(() => {
+    setImgError(false);
+  }, [traspaso.image]);
 
   const marginPct =
     traspaso.monthlySalesMxn > 0

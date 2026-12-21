@@ -11,8 +11,12 @@ import {
   AdminSession,
   Advisor,
   AppointmentStatus,
+  AuditLogRecord,
   ClientSession,
+  ConsignmentRecord,
   LeadRecord,
+  ListingDocument,
+  PortalUserRecord,
   PropertyListing,
   SiteContent,
   TraspasoListing,
@@ -96,6 +100,7 @@ function mapSupabaseLead(r: Record<string, unknown>): LeadRecord {
     preferredDate: r.preferred_date ? String(r.preferred_date) : undefined,
     notes: String(r.notes ?? ''),
     internalNotes: String(r.internal_notes ?? ''),
+    advisorId: r.advisor_id ? String(r.advisor_id) : undefined,
     assignedAdvisor: String(r.assigned_advisor ?? ''),
     status: r.status as LeadRecord['status'],
     createdAt: String(r.created_at),
@@ -148,6 +153,7 @@ function mapSupabaseAppointment(r: Record<string, unknown>): VisitAppointment {
     propertyTitle: r.property_title ? String(r.property_title) : undefined,
     propertyFolio: r.property_folio ? String(r.property_folio) : undefined,
     itemType,
+    advisorId: r.advisor_id ? String(r.advisor_id) : undefined,
     advisorName: String(r.advisor_name ?? ''),
     date: String(r.visit_date ?? ''),
     startTime: String(r.start_time ?? '10:00'),
@@ -172,6 +178,7 @@ function toSupabaseAppointment(item: VisitAppointment) {
     property_title: item.propertyTitle ?? '',
     property_folio: item.propertyFolio ?? '',
     item_type: item.itemType ?? (item.propertyId ? 'property' : 'general'),
+    advisor_id: item.advisorId ?? '',
     advisor_name: item.advisorName,
     visit_date: item.date,
     start_time: item.startTime,
@@ -633,6 +640,69 @@ function formatSupabaseError(error: { message?: string; code?: string } | null, 
   return new Error(`No se pudo ${action} en Supabase: ${msg}`);
 }
 
+function mapSupabaseConsignment(r: Record<string, unknown>): ConsignmentRecord {
+  return {
+    id: String(r.id),
+    type: r.type === 'traspaso' ? 'traspaso' : 'inmueble',
+    ownerName: String(r.owner_name ?? ''),
+    email: String(r.email ?? ''),
+    phone: String(r.phone ?? ''),
+    state: String(r.state ?? ''),
+    zone: String(r.zone ?? ''),
+    title: String(r.title ?? ''),
+    categoryOrGiro: String(r.category_or_giro ?? ''),
+    expectedPriceMxn: Number(r.expected_price_mxn ?? 0),
+    description: String(r.description ?? ''),
+    status: (r.status as ConsignmentRecord['status']) ?? 'Nueva',
+    internalNotes: String(r.internal_notes ?? ''),
+    createdAt: String(r.created_at ?? new Date().toISOString()),
+  };
+}
+
+function mapSupabaseDocument(r: Record<string, unknown>): ListingDocument {
+  return {
+    id: String(r.id),
+    itemType: r.item_type === 'traspaso' ? 'traspaso' : 'property',
+    itemId: String(r.item_id ?? ''),
+    itemFolio: String(r.item_folio ?? ''),
+    docType: String(r.doc_type ?? 'Otro'),
+    fileName: String(r.file_name ?? ''),
+    fileUrl: String(r.file_url ?? ''),
+    isConfidentialNda: r.is_confidential_nda !== false,
+    verified: Boolean(r.verified),
+    uploadedBy: String(r.uploaded_by ?? ''),
+    createdAt: String(r.created_at ?? new Date().toISOString()),
+  };
+}
+
+function mapSupabaseAuditLog(r: Record<string, unknown>): AuditLogRecord {
+  return {
+    id: String(r.id),
+    actorName: String(r.actor_name ?? ''),
+    actorRole: String(r.actor_role ?? ''),
+    action: String(r.action ?? ''),
+    entityType: String(r.entity_type ?? ''),
+    entityLabel: String(r.entity_label ?? ''),
+    createdAt: String(r.created_at ?? new Date().toISOString()),
+  };
+}
+
+function isAuthError(error: { message?: string; code?: string } | null): boolean {
+  if (!error) return false;
+  return /sesi[oó]n no autorizada|no autorizada|expired|jwt/i.test(error.message ?? '');
+}
+
+function requireTokenWhenSupabase(adminToken?: string): void {
+  if (isSupabaseConfigured && supabase && !adminToken) {
+    throw new Error('Tu sesión administrativa expiró. Vuelve a iniciar sesión para guardar cambios.');
+  }
+}
+
+function maskPublicTraspaso(t: TraspasoListing): TraspasoListing {
+  if (!t.confidentialLocation) return t;
+  return { ...t, zone: 'Ubicación confidencial' };
+}
+
 export async function loadPortalData(adminToken?: string): Promise<{
   properties: PropertyListing[];
   traspasos: TraspasoListing[];
@@ -640,24 +710,28 @@ export async function loadPortalData(adminToken?: string): Promise<{
   leads: LeadRecord[];
   siteContent: SiteContent;
   appointments: VisitAppointment[];
+  consignments: ConsignmentRecord[];
+  documents: ListingDocument[];
+  authExpired: boolean;
 }> {
   const localProps = readLocal(KEYS.properties, DEFAULT_PROPERTIES);
   const localTraspasos = readLocal(KEYS.traspasos, DEFAULT_TRASPASOS);
   const localAdvisors = readLocal(KEYS.advisors, DEFAULT_ADVISORS);
-  const localLeads = readLocal(KEYS.leads, DEFAULT_LEADS);
   const localContent = mergeSiteContent(
     readLocal<Partial<SiteContent>>(KEYS.siteContent, DEFAULT_SITE_CONTENT)
   );
-  const localAppointments = readLocal(KEYS.appointments, DEFAULT_APPOINTMENTS);
 
   if (!isSupabaseConfigured || !supabase) {
     return {
       properties: localProps,
-      traspasos: localTraspasos,
+      traspasos: adminToken ? localTraspasos : localTraspasos.map(maskPublicTraspaso),
       advisors: localAdvisors,
-      leads: localLeads,
+      leads: adminToken ? readLocal(KEYS.leads, DEFAULT_LEADS) : [],
       siteContent: localContent,
-      appointments: localAppointments,
+      appointments: adminToken ? readLocal(KEYS.appointments, DEFAULT_APPOINTMENTS) : [],
+      consignments: [],
+      documents: [],
+      authExpired: false,
     };
   }
 
@@ -668,7 +742,7 @@ export async function loadPortalData(adminToken?: string): Promise<{
 
     const traspasosPromise = adminToken
       ? supabase.rpc('admin_list_traspasos', { p_token: adminToken })
-      : supabase.from('traspasos').select('*').order('featured', { ascending: false });
+      : supabase.rpc('list_public_traspasos');
 
     const advPromise = adminToken
       ? supabase.rpc('admin_list_advisors', { p_token: adminToken })
@@ -682,20 +756,38 @@ export async function loadPortalData(adminToken?: string): Promise<{
       ? supabase.rpc('admin_list_appointments', { p_token: adminToken })
       : Promise.resolve({ data: null, error: null });
 
+    const consPromise = adminToken
+      ? supabase.rpc('admin_list_consignments', { p_token: adminToken })
+      : Promise.resolve({ data: null, error: null });
+
+    const docsPromise = adminToken
+      ? supabase.rpc('admin_list_documents', { p_token: adminToken })
+      : Promise.resolve({ data: null, error: null });
+
     const cmsPromise = supabase
       .from('site_content')
       .select('content')
       .eq('id', 'main')
       .maybeSingle();
 
-    const [propsRes, traspasosRes, advRes, leadsRes, cmsRes, aptRes] = await Promise.all([
-      propsPromise,
-      traspasosPromise,
-      advPromise,
-      leadsPromise,
-      cmsPromise,
-      aptPromise,
-    ]);
+    const [propsRes, traspasosRes, advRes, leadsRes, cmsRes, aptRes, consRes, docsRes] =
+      await Promise.all([
+        propsPromise,
+        traspasosPromise,
+        advPromise,
+        leadsPromise,
+        cmsPromise,
+        aptPromise,
+        consPromise,
+        docsPromise,
+      ]);
+
+    const authExpired =
+      Boolean(adminToken) &&
+      (isAuthError(propsRes.error) ||
+        isAuthError(traspasosRes.error) ||
+        isAuthError(leadsRes.error) ||
+        isAuthError(aptRes.error));
 
     const nextProperties =
       !propsRes.error && Array.isArray(propsRes.data)
@@ -705,11 +797,27 @@ export async function loadPortalData(adminToken?: string): Promise<{
       writeLocal(KEYS.properties, nextProperties);
     }
 
-    const nextTraspasos =
-      !traspasosRes.error && Array.isArray(traspasosRes.data)
-        ? traspasosRes.data.map((row) => mapSupabaseTraspaso(row as Record<string, unknown>))
-        : localTraspasos;
-    if (!traspasosRes.error && Array.isArray(traspasosRes.data)) {
+    let rawTraspasosData = !traspasosRes.error && Array.isArray(traspasosRes.data) ? traspasosRes.data : null;
+    // Fallback if list_public_traspasos() has not been run in SQL Editor yet
+    if (!adminToken && traspasosRes.error) {
+      const legacyTrasp = await supabase
+        .from('traspasos')
+        .select('*')
+        .order('featured', { ascending: false });
+      if (!legacyTrasp.error && Array.isArray(legacyTrasp.data)) {
+        rawTraspasosData = legacyTrasp.data;
+      }
+    }
+
+    const nextTraspasos = rawTraspasosData
+      ? rawTraspasosData.map((row) => {
+          const mapped = mapSupabaseTraspaso(row as Record<string, unknown>);
+          return adminToken ? mapped : maskPublicTraspaso(mapped);
+        })
+      : adminToken
+      ? localTraspasos
+      : localTraspasos.map(maskPublicTraspaso);
+    if (rawTraspasosData) {
       writeLocal(KEYS.traspasos, nextTraspasos);
     }
 
@@ -721,12 +829,11 @@ export async function loadPortalData(adminToken?: string): Promise<{
       writeLocal(KEYS.advisors, nextAdvisors);
     }
 
-    const nextLeads = adminToken
-      ? !leadsRes.error && Array.isArray(leadsRes.data)
+    const nextLeads =
+      adminToken && !authExpired && !leadsRes.error && Array.isArray(leadsRes.data)
         ? leadsRes.data.map((row) => mapSupabaseLead(row as Record<string, unknown>))
-        : localLeads
-      : [];
-    if (adminToken && !leadsRes.error && Array.isArray(leadsRes.data)) {
+        : [];
+    if (adminToken && !authExpired && !leadsRes.error && Array.isArray(leadsRes.data)) {
       writeLocal(KEYS.leads, nextLeads);
     }
 
@@ -738,14 +845,23 @@ export async function loadPortalData(adminToken?: string): Promise<{
       writeLocal(KEYS.siteContent, nextContent);
     }
 
-    const nextAppointments = adminToken
-      ? !aptRes.error && Array.isArray(aptRes.data)
+    const nextAppointments =
+      adminToken && !authExpired && !aptRes.error && Array.isArray(aptRes.data)
         ? aptRes.data.map((row) => mapSupabaseAppointment(row as Record<string, unknown>))
-        : localAppointments
-      : [];
-    if (adminToken && !aptRes.error && Array.isArray(aptRes.data)) {
+        : [];
+    if (adminToken && !authExpired && !aptRes.error && Array.isArray(aptRes.data)) {
       writeLocal(KEYS.appointments, nextAppointments);
     }
+
+    const nextConsignments =
+      adminToken && !authExpired && !consRes.error && Array.isArray(consRes.data)
+        ? consRes.data.map((row) => mapSupabaseConsignment(row as Record<string, unknown>))
+        : [];
+
+    const nextDocuments =
+      adminToken && !authExpired && !docsRes.error && Array.isArray(docsRes.data)
+        ? docsRes.data.map((row) => mapSupabaseDocument(row as Record<string, unknown>))
+        : [];
 
     return {
       properties: nextProperties,
@@ -754,15 +870,21 @@ export async function loadPortalData(adminToken?: string): Promise<{
       leads: nextLeads,
       siteContent: nextContent,
       appointments: nextAppointments,
+      consignments: nextConsignments,
+      documents: nextDocuments,
+      authExpired,
     };
   } catch {
     return {
       properties: localProps,
-      traspasos: localTraspasos,
+      traspasos: adminToken ? localTraspasos : localTraspasos.map(maskPublicTraspaso),
       advisors: localAdvisors,
-      leads: localLeads,
+      leads: [],
       siteContent: localContent,
-      appointments: localAppointments,
+      appointments: [],
+      consignments: [],
+      documents: [],
+      authExpired: false,
     };
   }
 }
@@ -772,6 +894,7 @@ export async function upsertProperty(
   currentList: PropertyListing[],
   adminToken?: string
 ): Promise<PropertyListing[]> {
+  requireTokenWhenSupabase(adminToken);
   if (isSupabaseConfigured && supabase && adminToken) {
     const { error } = await supabase.rpc('admin_upsert_property', {
       p_token: adminToken,
@@ -795,6 +918,7 @@ export async function removeProperty(
   currentList: PropertyListing[],
   adminToken?: string
 ): Promise<PropertyListing[]> {
+  requireTokenWhenSupabase(adminToken);
   if (isSupabaseConfigured && supabase && adminToken) {
     const { error } = await supabase.rpc('admin_delete_property', {
       p_token: adminToken,
@@ -815,6 +939,7 @@ export async function upsertTraspaso(
   currentList: TraspasoListing[],
   adminToken?: string
 ): Promise<TraspasoListing[]> {
+  requireTokenWhenSupabase(adminToken);
   if (isSupabaseConfigured && supabase && adminToken) {
     const { error } = await supabase.rpc('admin_upsert_traspaso', {
       p_token: adminToken,
@@ -838,6 +963,7 @@ export async function removeTraspaso(
   currentList: TraspasoListing[],
   adminToken?: string
 ): Promise<TraspasoListing[]> {
+  requireTokenWhenSupabase(adminToken);
   if (isSupabaseConfigured && supabase && adminToken) {
     const { error } = await supabase.rpc('admin_delete_traspaso', {
       p_token: adminToken,
@@ -858,7 +984,7 @@ export async function incrementTraspasoViews(id: string): Promise<void> {
   try {
     await supabase.rpc('increment_traspaso_views', { p_id: id });
   } catch {
-    // Non-blocking telemetry
+    // Non-blocking
   }
 }
 
@@ -867,6 +993,7 @@ export async function upsertAdvisor(
   currentList: Advisor[],
   adminToken?: string
 ): Promise<Advisor[]> {
+  requireTokenWhenSupabase(adminToken);
   if (isSupabaseConfigured && supabase && adminToken) {
     const { error } = await supabase.rpc('admin_upsert_advisor', {
       p_token: adminToken,
@@ -888,12 +1015,15 @@ export async function upsertAdvisor(
 export async function removeAdvisor(
   id: string,
   currentList: Advisor[],
-  adminToken?: string
+  adminToken?: string,
+  reassignToId?: string
 ): Promise<Advisor[]> {
+  requireTokenWhenSupabase(adminToken);
   if (isSupabaseConfigured && supabase && adminToken) {
     const { error } = await supabase.rpc('admin_delete_advisor', {
       p_token: adminToken,
       p_id: id,
+      p_reassign_to_id: reassignToId ?? null,
     });
     if (error) {
       throw formatSupabaseError(error, 'eliminar la asesora');
@@ -925,6 +1055,7 @@ export async function createLead(
         property_folio: lead.propertyFolio ?? null,
         preferred_date: lead.preferredDate ?? null,
         notes: lead.notes,
+        advisor_id: lead.advisorId ?? null,
         assigned_advisor: lead.assignedAdvisor,
       },
     });
@@ -961,6 +1092,7 @@ export async function updateLead(
   currentList: LeadRecord[],
   adminToken?: string
 ): Promise<LeadRecord[]> {
+  requireTokenWhenSupabase(adminToken);
   if (isSupabaseConfigured && supabase && adminToken && UUID_RE.test(lead.id)) {
     const { error } = await supabase.rpc('admin_update_lead', {
       p_token: adminToken,
@@ -968,6 +1100,7 @@ export async function updateLead(
       p_status: lead.status,
       p_internal_notes: lead.internalNotes,
       p_assigned_advisor: lead.assignedAdvisor,
+      p_advisor_id: lead.advisorId ?? null,
     });
     if (error) {
       throw formatSupabaseError(error, 'actualizar el prospecto');
@@ -979,14 +1112,33 @@ export async function updateLead(
   return next;
 }
 
+export async function removeLead(
+  id: string,
+  currentList: LeadRecord[],
+  adminToken?: string
+): Promise<LeadRecord[]> {
+  requireTokenWhenSupabase(adminToken);
+  if (isSupabaseConfigured && supabase && adminToken && UUID_RE.test(id)) {
+    const { error } = await supabase.rpc('admin_delete_lead', {
+      p_token: adminToken,
+      p_id: id,
+    });
+    if (error) {
+      throw formatSupabaseError(error, 'eliminar el prospecto');
+    }
+  }
+
+  const next = currentList.filter((item) => item.id !== id);
+  writeLocal(KEYS.leads, next);
+  return next;
+}
+
 export async function saveSiteContent(
   content: SiteContent,
   adminToken?: string
 ): Promise<void> {
-  if (isSupabaseConfigured && supabase) {
-    if (!adminToken) {
-      throw new Error('Tu sesión administrativa expiró. Vuelve a iniciar sesión para guardar en Supabase.');
-    }
+  requireTokenWhenSupabase(adminToken);
+  if (isSupabaseConfigured && supabase && adminToken) {
     const { error } = await supabase.rpc('admin_save_site_content', {
       p_token: adminToken,
       p_content: content,
@@ -1003,6 +1155,7 @@ export async function upsertAppointment(
   currentList: VisitAppointment[],
   adminToken?: string
 ): Promise<VisitAppointment[]> {
+  requireTokenWhenSupabase(adminToken);
   if (isSupabaseConfigured && supabase && adminToken) {
     const { error } = await supabase.rpc('admin_upsert_appointment', {
       p_token: adminToken,
@@ -1027,6 +1180,7 @@ export async function removeAppointment(
   currentList: VisitAppointment[],
   adminToken?: string
 ): Promise<VisitAppointment[]> {
+  requireTokenWhenSupabase(adminToken);
   if (isSupabaseConfigured && supabase && adminToken) {
     const { error } = await supabase.rpc('admin_delete_appointment', {
       p_token: adminToken,
@@ -1040,6 +1194,200 @@ export async function removeAppointment(
   const next = currentList.filter((a) => a.id !== id);
   writeLocal(KEYS.appointments, next);
   return next;
+}
+
+// ============================================================================
+// Usuarios y Accesos (Solo administradora)
+// ============================================================================
+export async function listPortalUsers(adminToken: string): Promise<PortalUserRecord[]> {
+  if (!isSupabaseConfigured || !supabase) return [];
+  const { data, error } = await supabase.rpc('admin_list_portal_users', { p_token: adminToken });
+  if (error) {
+    throw formatSupabaseError(error, 'cargar las cuentas de usuario');
+  }
+  return Array.isArray(data) ? (data as PortalUserRecord[]) : [];
+}
+
+export async function upsertPortalUser(
+  adminToken: string,
+  payload: {
+    id?: string;
+    username: string;
+    fullName: string;
+    email: string;
+    whatsapp: string;
+    jobTitle: string;
+    role: AdminRole | 'cliente';
+    active: boolean;
+    password?: string;
+  }
+): Promise<void> {
+  if (!isSupabaseConfigured || !supabase) {
+    throw new Error('Supabase no está configurado.');
+  }
+  const { data, error } = await supabase.rpc('admin_upsert_portal_user', {
+    p_token: adminToken,
+    p_item: payload,
+  });
+  if (error) {
+    throw formatSupabaseError(error, 'guardar la cuenta de usuario');
+  }
+  const res = data as { ok?: boolean; error?: string } | null;
+  if (res && res.ok === false) {
+    throw new Error(res.error ?? 'No se pudo guardar la cuenta.');
+  }
+}
+
+export async function deletePortalUser(adminToken: string, id: string): Promise<void> {
+  if (!isSupabaseConfigured || !supabase) {
+    throw new Error('Supabase no está configurado.');
+  }
+  const { data, error } = await supabase.rpc('admin_delete_portal_user', {
+    p_token: adminToken,
+    p_id: id,
+  });
+  if (error) {
+    throw formatSupabaseError(error, 'eliminar la cuenta de usuario');
+  }
+  const res = data as { ok?: boolean; error?: string } | null;
+  if (res && res.ok === false) {
+    throw new Error(res.error ?? 'No se pudo eliminar la cuenta.');
+  }
+}
+
+// ============================================================================
+// Consignaciones públicas (Propietarios)
+// ============================================================================
+export async function createConsignment(
+  item: Omit<ConsignmentRecord, 'id' | 'status' | 'internalNotes' | 'createdAt'>
+): Promise<void> {
+  if (!isSupabaseConfigured || !supabase) {
+    return;
+  }
+  const { data, error } = await supabase.rpc('submit_public_consignment', {
+    p_item: {
+      type: item.type,
+      owner_name: item.ownerName,
+      email: item.email,
+      phone: item.phone,
+      state: item.state,
+      zone: item.zone,
+      title: item.title,
+      category_or_giro: item.categoryOrGiro,
+      expected_price_mxn: item.expectedPriceMxn,
+      description: item.description,
+    },
+  });
+  if (error) {
+    throw formatSupabaseError(error, 'enviar tu solicitud de publicación');
+  }
+  const res = data as { ok?: boolean; error?: string } | null;
+  if (!res?.ok) {
+    throw new Error(res?.error ?? 'No se pudo registrar tu solicitud.');
+  }
+}
+
+export async function updateConsignment(
+  item: ConsignmentRecord,
+  currentList: ConsignmentRecord[],
+  adminToken?: string
+): Promise<ConsignmentRecord[]> {
+  requireTokenWhenSupabase(adminToken);
+  if (isSupabaseConfigured && supabase && adminToken && UUID_RE.test(item.id)) {
+    const { error } = await supabase.rpc('admin_update_consignment', {
+      p_token: adminToken,
+      p_id: item.id,
+      p_status: item.status,
+      p_internal_notes: item.internalNotes,
+    });
+    if (error) {
+      throw formatSupabaseError(error, 'actualizar la consignación');
+    }
+  }
+  return currentList.map((c) => (c.id === item.id ? item : c));
+}
+
+export async function removeConsignment(
+  id: string,
+  currentList: ConsignmentRecord[],
+  adminToken?: string
+): Promise<ConsignmentRecord[]> {
+  requireTokenWhenSupabase(adminToken);
+  if (isSupabaseConfigured && supabase && adminToken && UUID_RE.test(id)) {
+    const { error } = await supabase.rpc('admin_delete_consignment', {
+      p_token: adminToken,
+      p_id: id,
+    });
+    if (error) {
+      throw formatSupabaseError(error, 'eliminar la consignación');
+    }
+  }
+  return currentList.filter((c) => c.id !== id);
+}
+
+// ============================================================================
+// Expediente documental privado y NDA
+// ============================================================================
+export async function upsertListingDocument(
+  doc: ListingDocument,
+  currentList: ListingDocument[],
+  adminToken?: string
+): Promise<ListingDocument[]> {
+  requireTokenWhenSupabase(adminToken);
+  if (isSupabaseConfigured && supabase && adminToken) {
+    const { error } = await supabase.rpc('admin_upsert_document', {
+      p_token: adminToken,
+      p_item: {
+        id: doc.id,
+        item_type: doc.itemType,
+        item_id: doc.itemId,
+        item_folio: doc.itemFolio,
+        doc_type: doc.docType,
+        file_name: doc.fileName,
+        file_url: doc.fileUrl,
+        is_confidential_nda: doc.isConfidentialNda,
+        verified: doc.verified,
+        uploaded_by: doc.uploadedBy,
+      },
+    });
+    if (error) {
+      throw formatSupabaseError(error, 'guardar el documento en el expediente');
+    }
+  }
+  const exists = currentList.some((d) => d.id === doc.id);
+  return exists ? currentList.map((d) => (d.id === doc.id ? doc : d)) : [doc, ...currentList];
+}
+
+export async function removeListingDocument(
+  id: string,
+  currentList: ListingDocument[],
+  adminToken?: string
+): Promise<ListingDocument[]> {
+  requireTokenWhenSupabase(adminToken);
+  if (isSupabaseConfigured && supabase && adminToken) {
+    const { error } = await supabase.rpc('admin_delete_document', {
+      p_token: adminToken,
+      p_id: id,
+    });
+    if (error) {
+      throw formatSupabaseError(error, 'eliminar el documento');
+    }
+  }
+  return currentList.filter((d) => d.id !== id);
+}
+
+// ============================================================================
+// Bitácora de auditoría
+// ============================================================================
+export async function listAuditLogs(adminToken: string): Promise<AuditLogRecord[]> {
+  if (!isSupabaseConfigured || !supabase) return [];
+  const { data, error } = await supabase.rpc('admin_list_audit_logs', { p_token: adminToken });
+  if (error) {
+    throw formatSupabaseError(error, 'consultar la bitácora de actividad');
+  }
+  return Array.isArray(data)
+    ? data.map((row) => mapSupabaseAuditLog(row as Record<string, unknown>))
+    : [];
 }
 
 export async function resetSiteContentDefaults(adminToken?: string): Promise<SiteContent> {
@@ -1071,3 +1419,4 @@ export async function resetAllPortalData(): Promise<{
     appointments: DEFAULT_APPOINTMENTS,
   };
 }
+

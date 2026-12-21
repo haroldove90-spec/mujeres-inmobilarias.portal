@@ -17,8 +17,6 @@ import {
 } from 'lucide-react';
 import {
   DEFAULT_ADVISORS,
-  DEFAULT_APPOINTMENTS,
-  DEFAULT_LEADS,
   DEFAULT_PROPERTIES,
   DEFAULT_SITE_CONTENT,
   DEFAULT_TRASPASOS,
@@ -27,7 +25,9 @@ import {
 import {
   AdminSession,
   Advisor,
+  ConsignmentRecord,
   LeadRecord,
+  ListingDocument,
   NosotrasTabId,
   OperationType,
   PropertyListing,
@@ -44,14 +44,19 @@ import {
   logoutPortalToken,
   removeAdvisor,
   removeAppointment,
+  removeConsignment,
+  removeLead,
+  removeListingDocument,
   removeProperty,
   removeTraspaso,
   resetSiteContentDefaults,
   saveSiteContent,
   updateAdminProfile,
+  updateConsignment,
   updateLead,
   upsertAdvisor,
   upsertAppointment,
+  upsertListingDocument,
   upsertProperty,
   upsertTraspaso,
 } from './lib/portalStore';
@@ -60,6 +65,9 @@ import { PropertyCard } from './components/PropertyCard';
 import { PropertyModal } from './components/PropertyModal';
 import { TraspasosSection } from './components/TraspasosSection';
 import { TraspasoModal } from './components/TraspasoModal';
+import { TeamSection } from './components/TeamSection';
+import { ConsignmentModal } from './components/ConsignmentModal';
+import { PrivacyModal } from './components/PrivacyModal';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { SplashScreen } from './components/SplashScreen';
@@ -110,9 +118,13 @@ export default function App() {
   const [properties, setProperties] = useState<PropertyListing[]>(DEFAULT_PROPERTIES);
   const [traspasos, setTraspasos] = useState<TraspasoListing[]>(DEFAULT_TRASPASOS);
   const [advisors, setAdvisors] = useState<Advisor[]>(DEFAULT_ADVISORS);
-  const [leads, setLeads] = useState<LeadRecord[]>(DEFAULT_LEADS);
-  const [appointments, setAppointments] = useState<VisitAppointment[]>(DEFAULT_APPOINTMENTS);
+  const [leads, setLeads] = useState<LeadRecord[]>([]);
+  const [appointments, setAppointments] = useState<VisitAppointment[]>([]);
+  const [consignments, setConsignments] = useState<ConsignmentRecord[]>([]);
+  const [documents, setDocuments] = useState<ListingDocument[]>([]);
+  const [authNotice, setAuthNotice] = useState('');
   const [siteContent, setSiteContent] = useState<SiteContent>(DEFAULT_SITE_CONTENT);
+  const deepLinkHandledRef = useRef(false);
 
   // Navigation & Nosotras dropdown
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -128,7 +140,7 @@ export default function App() {
   const [sortBy, setSortBy] = useState<SortOption>('featured');
   const [onlySaved, setOnlySaved] = useState(false);
   const [savedIds, setSavedIds] = useState<string[]>(() =>
-    readSavedList(SAVED_PROPS_KEY, ['qro-campanario-01'])
+    readSavedList(SAVED_PROPS_KEY, [])
   );
 
   // Hero quick-search bar controlled state
@@ -150,6 +162,11 @@ export default function App() {
   // Active modals
   const [selectedProperty, setSelectedProperty] = useState<PropertyListing | null>(null);
   const [selectedTraspaso, setSelectedTraspaso] = useState<TraspasoListing | null>(null);
+  const [consignmentModalOpen, setConsignmentModalOpen] = useState(false);
+  const [consignmentDefaultType, setConsignmentDefaultType] = useState<'inmueble' | 'traspaso'>(
+    'inmueble'
+  );
+  const [privacyModalOpen, setPrivacyModalOpen] = useState(false);
   const [savedTraspasoIds, setSavedTraspasoIds] = useState<string[]>(() =>
     readSavedList(SAVED_TRASPASOS_KEY, [])
   );
@@ -185,17 +202,30 @@ export default function App() {
     let mounted = true;
     loadPortalData(adminSession?.token).then((data) => {
       if (!mounted) return;
+      if (data.authExpired) {
+        setAdminSession(null);
+        setLeads([]);
+        setAppointments([]);
+        setConsignments([]);
+        setDocuments([]);
+        setAuthNotice('Tu sesión expiró. Vuelve a iniciar sesión para continuar.');
+      } else {
+        setLeads(data.leads);
+        setAppointments(data.appointments);
+        setConsignments(data.consignments);
+        setDocuments(data.documents);
+      }
+
       setProperties(data.properties);
       setTraspasos(data.traspasos);
       setAdvisors(data.advisors);
-      setLeads(data.leads);
-      setAppointments(data.appointments);
       setSiteContent(data.siteContent);
 
-      // Deep-link support: ?folio=TRP-1092 or ?folio=MIA-QRO-104
-      if (typeof window !== 'undefined') {
+      // Deep-link support: ?folio=TRP-1092 or ?folio=MIA-QRO-104 (run once per load)
+      if (!deepLinkHandledRef.current && typeof window !== 'undefined') {
         const folioParam = new URLSearchParams(window.location.search).get('folio');
         if (folioParam) {
+          deepLinkHandledRef.current = true;
           const normalized = folioParam.trim().toLowerCase();
           const matchedTraspaso = data.traspasos.find(
             (t) => t.folio.toLowerCase() === normalized && t.status !== 'Oculto'
@@ -285,12 +315,18 @@ export default function App() {
   };
 
   const handleAdminLogin = (session: AdminSession) => {
+    setAuthNotice('');
     setAdminSession(session);
   };
 
   const handleAdminLogout = async () => {
     const token = adminSession?.token;
     setAdminSession(null);
+    setLeads([]);
+    setAppointments([]);
+    setConsignments([]);
+    setDocuments([]);
+    setAuthNotice('');
     await logoutPortalToken(token);
   };
 
@@ -307,14 +343,19 @@ export default function App() {
     const updated = await updateAdminProfile(adminSession, updates);
     setAdminSession(updated);
     const newEmail = updated.email.trim().toLowerCase();
+    const matchedAdvisorIds = new Set<string>();
+    const updatedRole = updated.jobTitle?.trim();
+
     setAdvisors((prev) =>
       prev.map((adv) => {
         const advMail = adv.email.trim().toLowerCase();
         if (advMail === oldEmail || advMail === newEmail) {
+          matchedAdvisorIds.add(adv.id);
           return {
             ...adv,
             name: updated.name,
             email: updated.email,
+            role: updatedRole || adv.role,
             phone: updated.whatsapp ?? adv.phone,
             bio: updated.bio ?? adv.bio,
             avatarUrl: updated.avatarUrl ?? adv.avatarUrl,
@@ -323,6 +364,51 @@ export default function App() {
         return adv;
       })
     );
+
+    if (matchedAdvisorIds.size > 0) {
+      setProperties((prev) =>
+        prev.map((p) =>
+          p.advisorId && matchedAdvisorIds.has(p.advisorId)
+            ? {
+                ...p,
+                advisor: {
+                  ...p.advisor,
+                  name: updated.name,
+                  role: updatedRole || p.advisor.role,
+                },
+              }
+            : p
+        )
+      );
+      setTraspasos((prev) =>
+        prev.map((t) =>
+          t.advisorId && matchedAdvisorIds.has(t.advisorId)
+            ? {
+                ...t,
+                advisor: {
+                  ...t.advisor,
+                  name: updated.name,
+                  role: updatedRole || t.advisor.role,
+                },
+              }
+            : t
+        )
+      );
+      setLeads((prev) =>
+        prev.map((l) =>
+          l.advisorId && matchedAdvisorIds.has(l.advisorId)
+            ? { ...l, assignedAdvisor: updated.name }
+            : l
+        )
+      );
+      setAppointments((prev) =>
+        prev.map((a) =>
+          a.advisorId && matchedAdvisorIds.has(a.advisorId)
+            ? { ...a, advisorName: updated.name }
+            : a
+        )
+      );
+    }
   };
 
   const handleChangeAdminPassword = async (currentPassword: string, newPassword: string) => {
@@ -395,6 +481,11 @@ export default function App() {
     setLeads(next);
   };
 
+  const handleDeleteLead = async (id: string) => {
+    const next = await removeLead(id, leads, adminSession?.token);
+    setLeads(next);
+  };
+
   const handleSaveAdvisor = async (advisor: Advisor) => {
     const next = await upsertAdvisor(advisor, advisors, adminSession?.token);
     setAdvisors(next);
@@ -426,11 +517,67 @@ export default function App() {
           : t
       )
     );
+    setLeads((prev) =>
+      prev.map((l) =>
+        l.advisorId === advisor.id ? { ...l, assignedAdvisor: advisor.name } : l
+      )
+    );
+    setAppointments((prev) =>
+      prev.map((a) =>
+        a.advisorId === advisor.id ? { ...a, advisorName: advisor.name } : a
+      )
+    );
   };
 
-  const handleDeleteAdvisor = async (id: string) => {
-    const next = await removeAdvisor(id, advisors, adminSession?.token);
+  const handleDeleteAdvisor = async (id: string, reassignToId?: string) => {
+    const next = await removeAdvisor(id, advisors, adminSession?.token, reassignToId);
     setAdvisors(next);
+    const target = reassignToId ? next.find((a) => a.id === reassignToId) : undefined;
+
+    setProperties((prev) =>
+      prev.map((p) =>
+        p.advisorId === id
+          ? target
+            ? {
+                ...p,
+                advisorId: target.id,
+                advisor: { name: target.name, role: target.role, license: target.license },
+              }
+            : { ...p, advisorId: '' }
+          : p
+      )
+    );
+    setTraspasos((prev) =>
+      prev.map((t) =>
+        t.advisorId === id
+          ? target
+            ? {
+                ...t,
+                advisorId: target.id,
+                advisor: { name: target.name, role: target.role, license: target.license },
+              }
+            : { ...t, advisorId: '' }
+          : t
+      )
+    );
+    setLeads((prev) =>
+      prev.map((l) =>
+        l.advisorId === id
+          ? target
+            ? { ...l, advisorId: target.id, assignedAdvisor: target.name }
+            : { ...l, advisorId: undefined }
+          : l
+      )
+    );
+    setAppointments((prev) =>
+      prev.map((a) =>
+        a.advisorId === id
+          ? target
+            ? { ...a, advisorId: target.id, advisorName: target.name }
+            : { ...a, advisorId: undefined }
+          : a
+      )
+    );
   };
 
   const handleSaveSiteContent = async (content: SiteContent) => {
@@ -441,11 +588,41 @@ export default function App() {
   const handleSaveAppointment = async (item: VisitAppointment) => {
     const next = await upsertAppointment(item, appointments, adminSession?.token);
     setAppointments(next);
+    // Keep linked lead pipeline stage synchronized with active appointments
+    if (item.leadId && (item.status === 'Programada' || item.status === 'Confirmada')) {
+      setLeads((prev) =>
+        prev.map((l) =>
+          l.id === item.leadId && (l.status === 'Nuevo' || l.status === 'Contactado')
+            ? { ...l, status: 'Visita agendada' }
+            : l
+        )
+      );
+    }
   };
 
   const handleDeleteAppointment = async (id: string) => {
     const next = await removeAppointment(id, appointments, adminSession?.token);
     setAppointments(next);
+  };
+
+  const handleUpdateConsignment = async (item: ConsignmentRecord) => {
+    const next = await updateConsignment(item, consignments, adminSession?.token);
+    setConsignments(next);
+  };
+
+  const handleDeleteConsignment = async (id: string) => {
+    const next = await removeConsignment(id, consignments, adminSession?.token);
+    setConsignments(next);
+  };
+
+  const handleSaveDocument = async (doc: ListingDocument) => {
+    const next = await upsertListingDocument(doc, documents, adminSession?.token);
+    setDocuments(next);
+  };
+
+  const handleDeleteDocument = async (id: string) => {
+    const next = await removeListingDocument(id, documents, adminSession?.token);
+    setDocuments(next);
   };
 
   const handleResetDefaults = async () => {
@@ -636,7 +813,13 @@ export default function App() {
 
   if (isAdminView) {
     if (!adminSession) {
-      return <AdminLogin onLogin={handleAdminLogin} onBackToPortal={backToPortal} />;
+      return (
+        <AdminLogin
+          onLogin={handleAdminLogin}
+          onBackToPortal={backToPortal}
+          notice={authNotice}
+        />
+      );
     }
     return (
       <AdminDashboard
@@ -646,6 +829,8 @@ export default function App() {
         advisors={advisors}
         leads={leads}
         appointments={appointments}
+        consignments={consignments}
+        documents={documents}
         siteContent={siteContent}
         onBackToPortal={backToPortal}
         onLogout={handleAdminLogout}
@@ -656,17 +841,29 @@ export default function App() {
         onSaveTraspaso={handleSaveTraspaso}
         onDeleteTraspaso={handleDeleteTraspaso}
         onUpdateLead={handleUpdateLead}
+        onDeleteLead={handleDeleteLead}
         onSaveAdvisor={handleSaveAdvisor}
         onDeleteAdvisor={handleDeleteAdvisor}
         onSaveAppointment={handleSaveAppointment}
         onDeleteAppointment={handleDeleteAppointment}
+        onUpdateConsignment={handleUpdateConsignment}
+        onDeleteConsignment={handleDeleteConsignment}
+        onSaveDocument={handleSaveDocument}
+        onDeleteDocument={handleDeleteDocument}
         onSaveSiteContent={handleSaveSiteContent}
         onResetDefaults={handleResetDefaults}
       />
     );
   }
 
-  const hasDossierModalOpen = Boolean(selectedProperty || selectedTraspaso);
+  const openConsignment = (defaultType: 'inmueble' | 'traspaso') => {
+    setConsignmentDefaultType(defaultType);
+    setConsignmentModalOpen(true);
+  };
+
+  const hasDossierModalOpen = Boolean(
+    selectedProperty || selectedTraspaso || consignmentModalOpen || privacyModalOpen
+  );
 
   return (
     <div className="min-h-screen flex flex-col bg-white text-[#161513] overflow-x-clip">
@@ -1097,6 +1294,18 @@ export default function App() {
                     )}
                     <PWAInstallButton />
                   </div>
+                  <div className="pt-2 border-t border-[#E6E2E8] flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span className="text-[#57534E]">
+                      ¿Eres propietario o buscas traspasar tu negocio?
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => openConsignment(heroScope === 'traspasos' ? 'traspaso' : 'inmueble')}
+                      className="font-semibold text-[#892B84] hover:text-[#6E206A] underline underline-offset-4 cursor-pointer"
+                    >
+                      Publica con nosotras
+                    </button>
+                  </div>
                 </form>
               </div>
 
@@ -1525,6 +1734,11 @@ export default function App() {
           />
         )}
 
+        {/* Section 4C: Equipo / Asesoras */}
+        {sectionsEnabled.equipo !== false && (
+          <TeamSection advisors={advisors} siteContent={siteContent} />
+        )}
+
         {/* Section 5: Contacto */}
         {sectionsEnabled.contacto && (
         <section
@@ -1757,7 +1971,14 @@ export default function App() {
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pt-1">
                       <span className="text-[11px] text-[#A8A29E]">
                         {siteContent.contactPrivacyNote ||
-                          'Asesoría confidencial · Sin compromiso de exclusividad previa.'}
+                          'Asesoría confidencial · Sin compromiso de exclusividad previa.'}{' '}
+                        <button
+                          type="button"
+                          onClick={() => setPrivacyModalOpen(true)}
+                          className="text-[#D88FD4] hover:text-white underline underline-offset-2 cursor-pointer"
+                        >
+                          Aviso de Privacidad
+                        </button>
                       </span>
                       <button
                         type="submit"
@@ -1814,6 +2035,25 @@ export default function App() {
                 Contacto
               </a>
             )}
+            {sectionsEnabled.equipo !== false && (
+              <a href="#equipo" className="hover:text-[#892B84] transition-colors">
+                Equipo
+              </a>
+            )}
+            <button
+              type="button"
+              onClick={() => openConsignment('inmueble')}
+              className="hover:text-[#892B84] transition-colors cursor-pointer"
+            >
+              Publica tu inmueble
+            </button>
+            <button
+              type="button"
+              onClick={() => setPrivacyModalOpen(true)}
+              className="hover:text-[#892B84] transition-colors cursor-pointer"
+            >
+              Aviso de Privacidad
+            </button>
             <button
               type="button"
               onClick={openAdmin}
@@ -1866,6 +2106,24 @@ export default function App() {
           clearFolioQueryParam();
         }}
         onCreateLead={handleCreateLead}
+      />
+
+      {/* Owner Consignment Submission Modal */}
+      <ConsignmentModal
+        isOpen={consignmentModalOpen}
+        defaultType={consignmentDefaultType}
+        giros={siteContent.traspasoGiros}
+        onOpenPrivacy={() => setPrivacyModalOpen(true)}
+        onClose={() => setConsignmentModalOpen(false)}
+      />
+
+      {/* LFPDPPP Privacy Notice Modal */}
+      <PrivacyModal
+        isOpen={privacyModalOpen}
+        customText={siteContent.privacyNoticeText}
+        officeEmail={siteContent.officeEmail}
+        officePhone={siteContent.officePhone}
+        onClose={() => setPrivacyModalOpen(false)}
       />
     </div>
   );

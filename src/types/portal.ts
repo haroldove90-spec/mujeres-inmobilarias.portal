@@ -30,6 +30,7 @@ export interface VisitAppointment {
   propertyTitle?: string;
   propertyFolio?: string;
   itemType?: 'property' | 'traspaso' | 'general';
+  advisorId?: string;
   advisorName: string;
   date: string;
   startTime: string;
@@ -147,6 +148,7 @@ export interface LeadRecord {
   preferredDate?: string;
   notes: string;
   internalNotes: string;
+  advisorId?: string;
   assignedAdvisor: string;
   status: LeadStatus;
   createdAt: string;
@@ -187,6 +189,7 @@ export interface SectionVisibility {
   servicios: boolean;
   inmuebles: boolean;
   traspasos: boolean;
+  equipo?: boolean;
   contacto: boolean;
 }
 
@@ -234,6 +237,11 @@ export interface SiteContent {
   whatsappLabel: string;
   whatsappMessage: string;
   footerText: string;
+  teamKicker?: string;
+  teamHeading?: string;
+  teamSubtitle?: string;
+  traspasoGiros?: string[];
+  privacyNoticeText?: string;
 }
 
 export interface AdminSession {
@@ -257,4 +265,62 @@ export interface ClientSession {
   whatsapp: string;
   token: string;
 }
+
+export interface PortalUserRecord {
+  id: string;
+  username: string;
+  fullName: string;
+  email: string;
+  whatsapp: string;
+  jobTitle: string;
+  bio: string;
+  avatarUrl: string;
+  role: AdminRole | 'cliente';
+  active: boolean;
+  createdAt: string;
+}
+
+export type ConsignmentStatus = 'Nueva' | 'En revisión' | 'Aprobada' | 'Descartada';
+
+export interface ConsignmentRecord {
+  id: string;
+  type: 'inmueble' | 'traspaso';
+  ownerName: string;
+  email: string;
+  phone: string;
+  state: string;
+  zone: string;
+  title: string;
+  categoryOrGiro: string;
+  expectedPriceMxn: number;
+  description: string;
+  status: ConsignmentStatus;
+  internalNotes: string;
+  createdAt: string;
+}
+
+export interface ListingDocument {
+  id: string;
+  itemType: 'property' | 'traspaso';
+  itemId: string;
+  itemFolio: string;
+  docType: string;
+  fileName: string;
+  fileUrl: string;
+  isConfidentialNda: boolean;
+  verified: boolean;
+  uploadedBy: string;
+  createdAt: string;
+}
+
+export interface AuditLogRecord {
+  id: string;
+  actorName: string;
+  actorRole: string;
+  action: string;
+  entityType: string;
+  entityLabel: string;
+  createdAt: string;
+}
+
 
